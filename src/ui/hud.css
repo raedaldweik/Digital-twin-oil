@@ -626,6 +626,18 @@
   border-radius: 14px;
   font-size: 12px;
 }
+.legend.lighting {
+  padding: 5px;
+}
+.legend.lighting .seg {
+  background: none;
+  padding: 0;
+}
+.hud .legend.lighting .seg-btn {
+  padding: 0 11px;
+  gap: 6px;
+  white-space: nowrap;
+}
 .legend-title {
   font-size: 11px;
   color: var(--ink-2);

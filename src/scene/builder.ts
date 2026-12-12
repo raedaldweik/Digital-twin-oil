@@ -270,6 +270,14 @@ export class Builder {
     return this
   }
 
+  /** Light fitting on a short pole, standing on a walking surface at `pos`. */
+  lamp(pos: V3, height = 2.3): this {
+    const [x, y, z] = pos
+    this.box(0.06, height, 0.06, 'steel', [x, y + height / 2, z])
+    this.box(0.34, 0.1, 0.2, 'sDark', [x, y + height + 0.05, z])
+    return this.box(0.3, 0.06, 0.16, 'lamp', [x, y + height - 0.03, z])
+  }
+
   /** Rectangular grating platform centred at `pos` (y = walking surface). */
   platform(w: number, d: number, pos: V3, rails: { n?: boolean; s?: boolean; e?: boolean; w?: boolean } = {}, mat: MatKey = 'grating'): this {
     const [x, y, z] = pos
@@ -284,6 +292,14 @@ export class Builder {
     if (rails.s) this.handrail([[x0, y, z1], [x1, y, z1]])
     if (rails.w) this.handrail([[x0, y, z0], [x0, y, z1]])
     if (rails.e) this.handrail([[x1, y, z0], [x1, y, z1]])
+    // Access platforms are lit: a fitting at each end of the long side.
+    if (rails.n || rails.s || rails.e || rails.w) {
+      const long = w >= d
+      const edge = long ? (rails.n ? z0 + 0.06 : z1 - 0.06) : rails.w ? x0 + 0.06 : x1 - 0.06
+      const span = (long ? w : d) / 2 - 0.25
+      const far = long ? w : d
+      for (const t of far > 9 ? [-span, 0, span] : far > 3.2 ? [-span, span] : [0]) this.lamp(long ? [x + t, y, edge] : [edge, y, z + t])
+    }
     return this
   }
 
@@ -302,6 +318,10 @@ export class Builder {
     for (let i = 0; i <= posts; i++) {
       const a = start + (arc * i) / posts
       this.box(0.05, 1.05, 0.05, 'yellow', [Math.cos(a) * rOut, y + 0.525, Math.sin(a) * rOut])
+    }
+    for (const t of [0.12, 0.62]) {
+      const a = start + arc * t
+      this.lamp([Math.cos(a) * (rOut - 0.06), y, Math.sin(a) * (rOut - 0.06)])
     }
     const brackets = Math.max(2, Math.round(arc / 0.8))
     for (let i = 0; i <= brackets; i++) {
@@ -364,6 +384,7 @@ export class Builder {
         this.handrail([[lx + (even ? 0.6 : -0.6), y0 + rise, -1.3], [lx + (even ? 0.6 : -0.6), y0 + rise, 1.3]])
         this.box(6, 0.16, 0.1, 'steel', [0, y0 + rise - 0.16, -1.3])
         this.box(6, 0.16, 0.1, 'steel', [0, y0 + rise - 0.16, 1.3])
+        this.box(0.3, 0.06, 0.16, 'lamp', [even ? 2.86 : -2.86, y0 + rise + 2.1, 0])
       }
     })
   }

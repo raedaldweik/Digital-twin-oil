@@ -1,34 +1,98 @@
-import { Environment, Lightformer } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import type { ViewMode } from '../sim/types'
+import type { Daylight, ViewMode } from '../sim/types'
 import { useApp } from '../state/store'
-import { blendSiteMaterials, setEnvironment, setEnvironmentStrength } from './materials'
+import { bakeEnvironments, type EnvKey } from './environment'
+import { blendSiteMaterials, setEnvironment, setEnvironmentStrength, setLampLevel, SURFACE } from './materials'
+
+/** A lighting set-up: the three times of day of the physical view, and one per diagram view. */
+type LookKey = Daylight | Exclude<ViewMode, 'physical'>
 
 interface Look {
   zenith: string
   horizon: string
   sun: string
   sunI: number
+  /** Sun (or moon) elevation in degrees. */
+  elevation: number
+  /** Vertical extent of the shadow frustum, which depends on the sun's height. */
+  shadow: [top: number, bottom: number]
   hemiSky: string
   hemiGround: string
   hemiI: number
-  env: number
+  env: EnvKey
+  envI: number
+  /** Strength of the sun disc and its glare in the sky. */
   glow: number
   fogNear: number
   fogFar: number
+  stars: number
+  cloud: string
+  cloudAmt: number
+  /** Emissive level of lamp fittings and of building windows. */
+  lamps: number
+  windows: number
+  /** Strength of the site floodlighting (0 to 1). */
+  floods: number
+  /** How much the flare lights its surroundings (0 to 1). */
+  flare: number
+  /** Surface wear: on in the physical view, off where colour carries data. */
+  weather: number
 }
 
-/** One lighting set-up per view mode. The scene blends between them. */
-const LOOKS: Record<ViewMode, Look> = {
-  physical: { zenith: '#9dbcd6', horizon: '#eee0c6', sun: '#fff0d8', sunI: 3.5, hemiSky: '#dfe9f6', hemiGround: '#d6bd93', hemiI: 0.7, env: 0.9, glow: 1, fogNear: 700, fogFar: 2700 },
-  health: { zenith: '#e3ded4', horizon: '#eee9de', sun: '#ffffff', sunI: 2.7, hemiSky: '#f4f1ea', hemiGround: '#ddd6c8', hemiI: 1.0, env: 0.5, glow: 0, fogNear: 600, fogFar: 2400 },
-  flow: { zenith: '#070a10', horizon: '#131a24', sun: '#b9c8e2', sunI: 1.4, hemiSky: '#5d6d86', hemiGround: '#1c232e', hemiI: 1.5, env: 0.45, glow: 0, fogNear: 450, fogFar: 2000 },
-  thermal: { zenith: '#050609', horizon: '#0d0e15', sun: '#9aa0b4', sunI: 0.7, hemiSky: '#444859', hemiGround: '#121319', hemiI: 1.0, env: 0.16, glow: 0, fogNear: 450, fogFar: 2000 },
+const DIAGRAM = { elevation: 48.5, shadow: [150, -135] as [number, number], env: 'day' as EnvKey, stars: 0, cloud: '#000000', cloudAmt: 0, lamps: 0, windows: 0, floods: 0, weather: 0 }
+
+const LOOKS: Record<LookKey, Look> = {
+  day: {
+    zenith: '#8fb4d6', horizon: '#eee0c6', sun: '#fff0d8', sunI: 3.5, elevation: 48.5, shadow: [150, -135],
+    hemiSky: '#dfe9f6', hemiGround: '#d6bd93', hemiI: 0.7, env: 'day', envI: 0.9, glow: 1, fogNear: 700, fogFar: 2700,
+    stars: 0, cloud: '#ffffff', cloudAmt: 0.6, lamps: 0, windows: 0, floods: 0, flare: 0.07, weather: 1,
+  },
+  golden: {
+    zenith: '#6686ba', horizon: '#f3d3ac', sun: '#ffcb93', sunI: 6.6, elevation: 17, shadow: [112, -62],
+    hemiSky: '#b9c7ef', hemiGround: '#c9a67c', hemiI: 0.85, env: 'golden', envI: 0.85, glow: 1.3, fogNear: 420, fogFar: 2400,
+    stars: 0, cloud: '#ffdcb8', cloudAmt: 0.8, lamps: 1.5, windows: 0.55, floods: 0.1, flare: 0.3, weather: 1,
+  },
+  night: {
+    zenith: '#04070e', horizon: '#0f1929', sun: '#a9bde8', sunI: 1.0, elevation: 56, shadow: [152, -150],
+    hemiSky: '#2c3a59', hemiGround: '#18130f', hemiI: 0.8, env: 'night', envI: 1, glow: 0.5, fogNear: 300, fogFar: 1900,
+    stars: 1, cloud: '#1c2942', cloudAmt: 0.55, lamps: 6.5, windows: 2.6, floods: 1, flare: 0.7, weather: 1,
+  },
+  health: { ...DIAGRAM, zenith: '#e3ded4', horizon: '#eee9de', sun: '#ffffff', sunI: 2.7, hemiSky: '#f4f1ea', hemiGround: '#ddd6c8', hemiI: 1.0, envI: 0.5, glow: 0, fogNear: 600, fogFar: 2400, flare: 0.07 },
+  flow: { ...DIAGRAM, zenith: '#070a10', horizon: '#131a24', sun: '#b9c8e2', sunI: 1.4, hemiSky: '#5d6d86', hemiGround: '#1c232e', hemiI: 1.5, envI: 0.45, glow: 0, fogNear: 450, fogFar: 2000, flare: 1 },
+  thermal: { ...DIAGRAM, zenith: '#050609', horizon: '#0d0e15', sun: '#9aa0b4', sunI: 0.7, hemiSky: '#444859', hemiGround: '#121319', hemiI: 1.0, envI: 0.16, glow: 0, fogNear: 450, fogFar: 2000, flare: 1 },
 }
 
-export const SUN_POSITION = new THREE.Vector3(-150, 210, 110)
+const LOOK_KEYS = Object.keys(LOOKS) as LookKey[]
+
+/** The sun keeps one compass bearing and only changes height. It sits to the camera's left, so shadows rake across the site. */
+const SUN_AZIMUTH = new THREE.Vector2(-150, 110).normalize()
+const SUN_DISTANCE = 300
+const SUN_TARGET = new THREE.Vector3(0, 0, -4)
+
+function sunDirection(elevation: number) {
+  const el = THREE.MathUtils.degToRad(elevation)
+  return new THREE.Vector3(SUN_AZIMUTH.x * Math.cos(el), Math.sin(el), SUN_AZIMUTH.y * Math.cos(el))
+}
+
+/** Lighting state that other parts of the scene follow: flame glow, beacons, smoke. Updated every frame. */
+export const ambience = { flare: 0.07, floods: 0, physical: 1 }
+
+/**
+ * Site floodlighting, only lit after dark. Each light stands for a cluster of
+ * fittings. They hang high and clear of the steelwork: an unshadowed light
+ * close to a surface burns it out.
+ */
+const FLOODS: { at: [number, number, number]; color: string; power: number; reach: number }[] = [
+  { at: [-26.5, 9.6, -23.5], color: '#e4ecff', power: 640, reach: 60 },
+  { at: [-88, 21, 38], color: '#ffc27d', power: 1500, reach: 100 },
+  { at: [26, 23, 36], color: '#ffc27d', power: 1500, reach: 100 },
+  { at: [44, 25, -7], color: '#e4ecff', power: 1500, reach: 95 },
+  { at: [92, 19, 33], color: '#ffc27d', power: 1200, reach: 90 },
+  { at: [41, 22, 83], color: '#ffcf96', power: 1000, reach: 95 },
+  { at: [-52, 23, 85], color: '#ffcf96', power: 1050, reach: 95 },
+]
 
 const SKY_VERTEX = /* glsl */ `
   varying vec3 vDir;
@@ -45,150 +109,242 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uSunDir;
   uniform float uGlow;
+  uniform float uStars;
+  uniform vec3 uCloud;
+  uniform float uCloudAmt;
+  uniform float uTime;
   varying vec3 vDir;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float a = 0.5;
+    float s = 0.0;
+    for (int i = 0; i < 4; i++) {
+      s += a * noise2(p);
+      p = p * 2.03 + 17.0;
+      a *= 0.5;
+    }
+    return s;
+  }
+
   void main() {
     vec3 d = normalize(vDir);
     float h = clamp(d.y, 0.0, 1.0);
     vec3 col = mix(uHorizon, uZenith, pow(h, 0.5));
     float s = max(dot(d, uSunDir), 0.0);
-    col += uSun * (pow(s, 900.0) * 5.0 + pow(s, 40.0) * 0.22 + pow(s, 6.0) * 0.06) * uGlow;
+
+    // The horizon brightens toward the sun.
+    float toward = max(dot(normalize(uSunDir.xz), normalize(d.xz + 1e-5)), 0.0);
+    col += uSun * pow(toward, 3.0) * pow(1.0 - h, 7.0) * 0.3 * uGlow;
+
+    // High, wind-drawn cloud.
+    vec2 cuv = d.xz / (d.y + 0.16);
+    float c = fbm(cuv * vec2(0.5, 1.5) + vec2(uTime * 0.003, 0.0));
+    c = smoothstep(0.5, 0.86, c) * smoothstep(0.03, 0.32, d.y) * uCloudAmt;
+    col = mix(col, uCloud + uSun * pow(s, 5.0) * 0.5, c * 0.72);
+
+    // Stars.
+    vec3 g = d * 190.0;
+    vec3 id = floor(g);
+    float hs = hash21(id.xy + id.z * 37.0);
+    float star = step(0.9962, hs) * smoothstep(0.34, 0.0, length(fract(g) - 0.5)) * (0.65 + 0.35 * sin(uTime * 1.7 + hs * 600.0));
+    col += vec3(0.85, 0.92, 1.0) * star * uStars * smoothstep(0.02, 0.3, d.y) * (1.0 - c) * 2.4;
+
+    // Sun or moon: a disc with glare around it.
+    col += uSun * (smoothstep(0.99986, 0.99993, s) * 6.0 + pow(s, 900.0) * 2.0 + pow(s, 40.0) * 0.22 + pow(s, 6.0) * 0.06) * uGlow;
     gl_FragColor = vec4(col, 1.0);
   }
 `
 
-const ENV_FRAGMENT = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vec3 d = normalize(vDir);
-    vec3 sky = mix(vec3(1.25, 1.14, 0.98), vec3(0.50, 0.68, 0.92), pow(clamp(d.y, 0.0, 1.0), 0.45));
-    vec3 ground = mix(vec3(0.95, 0.80, 0.58), vec3(0.42, 0.34, 0.24), clamp(-d.y * 1.6, 0.0, 1.0));
-    gl_FragColor = vec4(mix(ground, sky, smoothstep(-0.02, 0.03, d.y)), 1.0);
-  }
-`
-
-const ENV_VERTEX = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`
+function initialLook(): LookKey {
+  const { mode, daylight } = useApp.getState()
+  return mode === 'physical' ? daylight : mode
+}
 
 export function Atmosphere() {
   const scene = useThree((s) => s.scene)
+  const gl = useThree((s) => s.gl)
   const sun = useRef<THREE.DirectionalLight>(null)
   const hemi = useRef<THREE.HemisphereLight>(null)
-  const applied = useRef<THREE.Texture | null>(null)
+  const floods = useRef<(THREE.PointLight | null)[]>([])
 
   const looks = useMemo(() => {
-    const out = {} as Record<ViewMode, { zenith: THREE.Color; horizon: THREE.Color; sun: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color }>
-    for (const key of Object.keys(LOOKS) as ViewMode[]) {
+    const out = {} as Record<LookKey, { zenith: THREE.Color; horizon: THREE.Color; sun: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; cloud: THREE.Color; dir: THREE.Vector3 }>
+    for (const key of LOOK_KEYS) {
       const l = LOOKS[key]
-      out[key] = { zenith: new THREE.Color(l.zenith), horizon: new THREE.Color(l.horizon), sun: new THREE.Color(l.sun), hemiSky: new THREE.Color(l.hemiSky), hemiGround: new THREE.Color(l.hemiGround) }
+      out[key] = {
+        zenith: new THREE.Color(l.zenith),
+        horizon: new THREE.Color(l.horizon),
+        sun: new THREE.Color(l.sun),
+        hemiSky: new THREE.Color(l.hemiSky),
+        hemiGround: new THREE.Color(l.hemiGround),
+        cloud: new THREE.Color(l.cloud),
+        dir: sunDirection(l.elevation),
+      }
     }
     return out
   }, [])
 
-  const sky = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: SKY_VERTEX,
-        fragmentShader: SKY_FRAGMENT,
-        side: THREE.BackSide,
-        depthWrite: false,
-        depthTest: true,
-        fog: false,
-        uniforms: {
-          uZenith: { value: new THREE.Color(LOOKS.physical.zenith) },
-          uHorizon: { value: new THREE.Color(LOOKS.physical.horizon) },
-          uSun: { value: new THREE.Color(LOOKS.physical.sun) },
-          uSunDir: { value: SUN_POSITION.clone().normalize() },
-          uGlow: { value: 1 },
-        },
-      }),
-    [],
-  )
+  // Blended state. It starts on the look in force, so nothing fades in at load.
+  const state = useMemo(() => {
+    const key = initialLook()
+    const l = LOOKS[key]
+    return { dir: looks[key].dir.clone(), top: l.shadow[0], bottom: l.shadow[1], envI: l.envI, lamps: l.lamps, windows: l.windows, floods: l.floods, flare: l.flare, weather: l.weather, envKey: l.env, envDip: 1 }
+  }, [looks])
 
-  const fog = useMemo(() => new THREE.Fog(LOOKS.physical.horizon, LOOKS.physical.fogNear, LOOKS.physical.fogFar), [])
+  const sky = useMemo(() => {
+    const key = initialLook()
+    const l = LOOKS[key]
+    return new THREE.ShaderMaterial({
+      vertexShader: SKY_VERTEX,
+      fragmentShader: SKY_FRAGMENT,
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+      uniforms: {
+        uZenith: { value: looks[key].zenith.clone() },
+        uHorizon: { value: looks[key].horizon.clone() },
+        uSun: { value: looks[key].sun.clone() },
+        uSunDir: { value: looks[key].dir.clone() },
+        uGlow: { value: l.glow },
+        uStars: { value: l.stars },
+        uCloud: { value: looks[key].cloud.clone() },
+        uCloudAmt: { value: l.cloudAmt },
+        uTime: { value: 0 },
+      },
+    })
+  }, [looks])
+
+  const fog = useMemo(() => {
+    const l = LOOKS[initialLook()]
+    return new THREE.Fog(l.horizon, l.fogNear, l.fogFar)
+  }, [])
+
+  const environments = useMemo(() => bakeEnvironments(gl, { day: looks.day.dir, golden: looks.golden.dir, night: looks.night.dir }), [gl, looks])
 
   useEffect(() => {
     scene.fog = fog
-    scene.environmentIntensity = LOOKS.physical.env
+    scene.environment = environments.maps[state.envKey]
+    scene.environmentIntensity = state.envI
+    setEnvironment(scene.environment)
     return () => {
       scene.fog = null
+      scene.environment = null
+      setEnvironment(null)
+      environments.dispose()
     }
-  }, [scene, fog])
+  }, [scene, fog, environments, state])
 
   useEffect(() => {
     const light = sun.current
     if (!light) return
     const cam = light.shadow.camera
-    cam.left = -215
-    cam.right = 215
-    cam.top = 175
-    cam.bottom = -175
+    cam.left = -168
+    cam.right = 168
     cam.near = 20
     cam.far = 720
-    cam.updateProjectionMatrix()
-    light.target.position.set(0, 0, -4)
+    light.target.position.copy(SUN_TARGET)
     light.target.updateMatrixWorld()
   }, [])
 
-  useFrame((_, dt) => {
-    const mode = useApp.getState().mode
-    const target = LOOKS[mode]
-    const c = looks[mode]
+  useFrame(({ clock }, dt) => {
+    const { mode, daylight } = useApp.getState()
+    const key: LookKey = mode === 'physical' ? daylight : mode
+    const target = LOOKS[key]
+    const c = looks[key]
     const a = 1 - Math.exp(-dt * 4)
-    sky.uniforms.uZenith.value.lerp(c.zenith, a)
-    sky.uniforms.uHorizon.value.lerp(c.horizon, a)
-    sky.uniforms.uSun.value.lerp(c.sun, a)
-    sky.uniforms.uGlow.value += (target.glow - sky.uniforms.uGlow.value) * a
+    const u = sky.uniforms
+
+    u.uZenith.value.lerp(c.zenith, a)
+    u.uHorizon.value.lerp(c.horizon, a)
+    u.uSun.value.lerp(c.sun, a)
+    u.uCloud.value.lerp(c.cloud, a)
+    u.uGlow.value += (target.glow - u.uGlow.value) * a
+    u.uStars.value += (target.stars - u.uStars.value) * a
+    u.uCloudAmt.value += (target.cloudAmt - u.uCloudAmt.value) * a
+    u.uTime.value = clock.elapsedTime
     fog.color.lerp(c.horizon, a)
     fog.near += (target.fogNear - fog.near) * a
     fog.far += (target.fogFar - fog.far) * a
+
+    // The sun travels between looks, and the shadow frustum follows its height.
+    state.dir.lerp(c.dir, a).normalize()
+    state.top += (target.shadow[0] - state.top) * a
+    state.bottom += (target.shadow[1] - state.bottom) * a
+    u.uSunDir.value.copy(state.dir)
     if (sun.current) {
-      sun.current.color.lerp(c.sun, a)
-      sun.current.intensity += (target.sunI - sun.current.intensity) * a
+      const light = sun.current
+      light.position.copy(SUN_TARGET).addScaledVector(state.dir, SUN_DISTANCE)
+      light.color.lerp(c.sun, a)
+      light.intensity += (target.sunI - light.intensity) * a
+      const cam = light.shadow.camera
+      if (Math.abs(cam.top - state.top) > 0.01 || Math.abs(cam.bottom - state.bottom) > 0.01) {
+        cam.top = state.top
+        cam.bottom = state.bottom
+        cam.updateProjectionMatrix()
+      }
     }
     if (hemi.current) {
       hemi.current.color.lerp(c.hemiSky, a)
       hemi.current.groundColor.lerp(c.hemiGround, a)
       hemi.current.intensity += (target.hemiI - hemi.current.intensity) * a
     }
-    scene.environmentIntensity += (target.env - scene.environmentIntensity) * a
-    if (scene.environment !== applied.current) {
-      applied.current = scene.environment
-      setEnvironment(scene.environment)
+
+    // Reflections dip briefly while the environment map is swapped, so the change never pops.
+    if (state.envKey !== target.env) {
+      state.envDip += (0 - state.envDip) * (1 - Math.exp(-dt * 12))
+      if (state.envDip < 0.08) {
+        state.envKey = target.env
+        scene.environment = environments.maps[state.envKey]
+        setEnvironment(scene.environment)
+      }
+    } else {
+      state.envDip += (1 - state.envDip) * (1 - Math.exp(-dt * 5))
     }
+    state.envI += (target.envI - state.envI) * a
+    scene.environmentIntensity = state.envI * (0.2 + 0.8 * state.envDip)
     setEnvironmentStrength(scene.environmentIntensity)
+
+    state.lamps += (target.lamps - state.lamps) * a
+    state.windows += (target.windows - state.windows) * a
+    state.floods += (target.floods - state.floods) * a
+    state.flare += (target.flare - state.flare) * a
+    state.weather += (target.weather - state.weather) * a
+    setLampLevel(state.lamps, state.windows)
+    SURFACE.uWeather.value = state.weather
+    FLOODS.forEach((f, i) => {
+      const light = floods.current[i]
+      if (light) light.intensity = f.power * state.floods
+    })
+    ambience.flare = state.flare
+    ambience.floods = state.floods
+    ambience.physical = state.weather
+
     blendSiteMaterials(mode, a)
   })
 
+  const first = LOOKS[initialLook()]
   return (
     <>
       <mesh material={sky} frustumCulled={false} renderOrder={-10}>
         <sphereGeometry args={[1, 48, 24]} />
       </mesh>
-      <hemisphereLight ref={hemi} args={[LOOKS.physical.hemiSky, LOOKS.physical.hemiGround, LOOKS.physical.hemiI]} />
-      <directionalLight
-        ref={sun}
-        position={SUN_POSITION}
-        color={LOOKS.physical.sun}
-        intensity={LOOKS.physical.sunI}
-        castShadow
-        shadow-mapSize={[4096, 4096]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.28}
-        shadow-radius={2.2}
-      />
-      <Environment frames={1} resolution={256} background={false}>
-        <mesh scale={60}>
-          <sphereGeometry args={[1, 48, 24]} />
-          <shaderMaterial side={THREE.BackSide} vertexShader={ENV_VERTEX} fragmentShader={ENV_FRAGMENT} />
-        </mesh>
-        <Lightformer form="circle" intensity={22} color="#fff2dc" position={[-15, 21, 11]} scale={7} target={[0, 0, 0]} />
-        <Lightformer form="rect" intensity={1.6} color="#ffffff" position={[14, 9, 18]} scale={[26, 9, 1]} target={[0, 0, 0]} />
-      </Environment>
+      <hemisphereLight ref={hemi} args={[first.hemiSky, first.hemiGround, first.hemiI]} />
+      <directionalLight ref={sun} color={first.sun} intensity={first.sunI} castShadow shadow-mapSize={[4096, 4096]} shadow-bias={-0.0004} shadow-normalBias={0.28} shadow-radius={2.2} />
+      {FLOODS.map((f, i) => (
+        <pointLight key={i} ref={(l) => void (floods.current[i] = l)} position={f.at} color={f.color} intensity={0} decay={2} distance={f.reach} />
+      ))}
     </>
   )
 }

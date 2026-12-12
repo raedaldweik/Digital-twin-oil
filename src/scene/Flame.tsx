@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { sim } from '../sim/engine'
 import { ASSET_BY_ID } from '../sim/plant'
-import { useApp } from '../state/store'
+import { ambience } from './Atmosphere'
 import { FLARE_TIP_Y } from './equipment'
 
 const VERTEX = /* glsl */ `
@@ -55,7 +55,6 @@ export function Flame() {
   const base = ASSET_BY_ID['FL-001'].position
   const light = useRef<THREE.PointLight>(null)
   const size = useRef(2.4)
-  const night = useRef(0)
 
   const geometry = useMemo(() => {
     const pts: THREE.Vector2[] = []
@@ -92,10 +91,8 @@ export function Flame() {
     material.uniforms.uHeight.value = h
     material.uniforms.uWidth.value = 1.0 + 0.2 * h
     // In daylight the flame barely lights the ground; after dark it dominates.
-    const mode = useApp.getState().mode
-    night.current += ((mode === 'flow' || mode === 'thermal' ? 1 : 0.07) - night.current) * (1 - Math.exp(-dt * 3))
     if (light.current) {
-      light.current.intensity = night.current * (500 + 2200 * h) * (0.92 + 0.08 * Math.sin(clock.elapsedTime * 11))
+      light.current.intensity = ambience.flare * (500 + 2200 * h) * (0.92 + 0.08 * Math.sin(clock.elapsedTime * 11))
       light.current.position.y = FLARE_TIP_Y + h * 0.4
     }
   })

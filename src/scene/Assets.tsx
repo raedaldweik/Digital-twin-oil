@@ -25,8 +25,8 @@ const labelAnchors = new Map<AssetId, THREE.Vector3>()
 const MID = 4
 const PART_PIN: Record<string, { at: V3; dir: 'up' | 'down'; len: number }> = {
   upper: { at: [MID, SHAFT_Y + 1.5, 0], dir: 'up', len: 26 },
-  rotor: { at: [MID - 1.3, SHAFT_Y - 0.45, 0], dir: 'down', len: 106 },
-  lower: { at: [MID + 1.3, SHAFT_Y - 0.9, 0], dir: 'down', len: 150 },
+  rotor: { at: [MID, SHAFT_Y - 0.45, 0], dir: 'down', len: 106 },
+  lower: { at: [MID + 2.6, SHAFT_Y - 0.9, 0], dir: 'down', len: 150 },
   sealDE: { at: [1.72, SHAFT_Y + 0.42, 0], dir: 'up', len: 58 },
   sealNDE: { at: [6.28, SHAFT_Y + 0.42, 0], dir: 'up', len: 58 },
   bearingDE: { at: [1.4, SHAFT_Y - 0.5, 0], dir: 'down', len: 34 },

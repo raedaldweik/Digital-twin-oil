@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { THERMAL, thermalColor } from '../scene/colors'
 import { SERVICES } from '../sim/streams'
-import type { Status } from '../sim/types'
+import type { Daylight, Status } from '../sim/types'
 import { useApp } from '../state/store'
-import { STATUS_META, StatusIcon, ToneIcon } from './icons'
+import { IconMoon, IconSun, IconSunset, STATUS_META, StatusIcon, ToneIcon } from './icons'
 
 const STATUSES: Status[] = ['healthy', 'watch', 'degraded', 'critical', 'offline']
 const COLD_SHARE = 0.3 // share of the bar given to temperatures below ambient
@@ -44,10 +44,34 @@ function ThermalLegend() {
   )
 }
 
+const DAYLIGHTS: { id: Daylight; label: string; icon: typeof IconSun }[] = [
+  { id: 'day', label: 'Day', icon: IconSun },
+  { id: 'golden', label: 'Golden hour', icon: IconSunset },
+  { id: 'night', label: 'Night', icon: IconMoon },
+]
+
+/** Time-of-day switch. It takes the legend's place in the physical view, which needs no legend. */
+function LightingControl() {
+  const daylight = useApp((s) => s.daylight)
+  const setDaylight = useApp((s) => s.setDaylight)
+  return (
+    <div className="glass legend lighting" aria-label="Lighting">
+      <div className="seg" role="group" aria-label="Time of day">
+        {DAYLIGHTS.map((d) => (
+          <button key={d.id} type="button" className="seg-btn" aria-pressed={daylight === d.id} onClick={() => setDaylight(d.id)}>
+            <d.icon size={14} />
+            {d.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function Legend() {
   const mode = useApp((s) => s.mode)
   const bottleneck = useApp((s) => s.bottleneck)
-  if (mode === 'physical') return null
+  if (mode === 'physical') return <LightingControl />
   return (
     <div className="glass legend" aria-label="Legend">
       {mode === 'health' && (

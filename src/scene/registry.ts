@@ -12,7 +12,7 @@ export function meshesFor(ids: (AssetId | null | undefined)[]): THREE.Object3D[]
     seen.add(id)
     assetRoots.get(id)?.traverse((o) => {
       // Handrails and gratings are left out: outlined, they turn into visual noise.
-      if ((o as THREE.Mesh).isMesh && !o.userData.proxy && o.name !== 'yellow' && o.name !== 'grating') out.push(o)
+      if ((o as THREE.Mesh).isMesh && !o.userData.proxy && o.name !== 'yellow' && o.name !== 'grating' && o.name !== 'lamp') out.push(o)
     })
   }
   return out

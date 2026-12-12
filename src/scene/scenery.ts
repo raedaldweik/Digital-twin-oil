@@ -18,6 +18,18 @@ const ROADS: { x0: number; x1: number; z0: number; z1: number }[] = [
   { x0: -135.5, x1: -128.5, z0: -48, z1: 86 },
 ]
 
+/** High-mast lighting towers, 26 m tall. */
+export const MASTS: [number, number][] = [
+  [-134, -86],
+  [-10, -86],
+  [124, -30],
+  [-134, 92],
+  [-8, 92],
+  [124, 90],
+  [-50, 34],
+  [60, -44],
+]
+
 const inRoad = (x: number, z: number) => ROADS.some((r) => x > r.x0 - 0.6 && x < r.x1 + 0.6 && z > r.z0 - 0.6 && z < r.z1 + 0.6)
 const onRack = (x: number, z: number) => x > RACK.x0 - 1 && x < RACK.x1 + 1 && Math.abs(z) < RACK.half + 0.3
 
@@ -70,6 +82,11 @@ function pipeRack(b: Builder) {
     }
     // Cable trays along the top
     b.box(len, 0.1, 0.6, 'sDark', [mid, 11.1, z * 0.82])
+    // Fittings under the lower beam, every other bay
+    for (let x = x0 + bay; x < x1; x += bay * 2) {
+      b.box(0.5, 0.08, 0.2, 'sDark', [x, 5.02, z * 1.08])
+      b.box(0.44, 0.05, 0.16, 'lamp', [x, 4.96, z * 1.08])
+    }
   }
   // Utility lines that share the rack with the process streams
   const util = (y: number, z: number, r: number, mat: 'sWhite' | 'sSilver' | 'sGreen' | 'sRed', from = x0 - 1.5, to = x1 + 1.5) =>
@@ -144,13 +161,15 @@ function gantry(b: Builder) {
 
 function building(b: Builder, x: number, z: number, w: number, h: number, d: number, windows = true) {
   b.box(w, h, d, 'bldg', [x, h / 2, z])
+  // Wall lights at the corners
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.3, 0.14, 0.12, 'lamp', [x + sx * (w / 2 - 0.6), h - 0.5, z + sz * (d / 2 + 0.06)])
   b.box(w + 0.5, 0.3, d + 0.5, 'roof', [x, h + 0.15, z])
   b.box(w + 0.2, 0.3, d + 0.2, 'sDark', [x, 0.15, z])
   if (!windows) return
   const n = Math.floor(w / 3.4)
   for (let i = 0; i < n; i++) {
     const wx = x - w / 2 + (w / n) * (i + 0.5)
-    for (const s of [-1, 1]) b.box(2.2, 1.5, 0.08, 'glass', [wx, h * 0.58, z + s * (d / 2 + 0.01)])
+    for (const s of [-1, 1]) b.box(2.2, 1.5, 0.08, 'window', [wx, h * 0.58, z + s * (d / 2 + 0.01)])
   }
 }
 
@@ -159,7 +178,7 @@ function buildings(b: Builder) {
   building(b, -108, -30, 26, 5.2, 14)
   b.box(4.2, 0.25, 2.4, 'roof', [-108, 3.2, -38.2])
   for (const x of [-109.9, -106.1]) b.box(0.16, 3.1, 0.16, 'sDark', [x, 1.55, -39.2])
-  b.box(1.9, 2.3, 0.1, 'glass', [-108, 1.15, -37.06])
+  b.box(1.9, 2.3, 0.1, 'window', [-108, 1.15, -37.06])
   for (const x of [-116, -110, -104]) {
     b.box(2.6, 1.3, 2.2, 'sSilver', [x, 6.15, -29])
     b.cyl(0.8, 0.1, 'sDark', [x, 6.85, -29], { seg: 16 })
@@ -183,7 +202,10 @@ function buildings(b: Builder) {
     g.translate(-104, 6.7, -68 + s * 3.55)
     b.add(g, 'roof')
   }
-  for (const x of [-111, -104, -97]) b.box(4.4, 4.2, 0.1, 'sDark', [x, 2.1, -60.96])
+  for (const x of [-111, -104, -97]) {
+    b.box(4.4, 4.2, 0.1, 'sDark', [x, 2.1, -60.96])
+    b.box(0.5, 0.14, 0.14, 'lamp', [x, 4.75, -60.9])
+  }
   // Firewater tank and pump house
   b.cyl(6.4, 0.3, 'concrete', [-118, 0.15, 62], { seg: 32 })
   b.cyl(6, 9, 'sWhite', [-118, 4.8, 62], { seg: 40 })
@@ -217,23 +239,13 @@ function fenceAndLights(b: Builder) {
   run([x0, 0, z1], [x0, 0, -43.5])
   run([x0, 0, -52.5], [x0, 0, z0])
   // High-mast lighting
-  const masts: [number, number][] = [
-    [-134, -86],
-    [-10, -86],
-    [124, -30],
-    [-134, 92],
-    [-8, 92],
-    [124, 90],
-    [-50, 34],
-    [60, -44],
-  ]
-  for (const [x, z] of masts) {
+  for (const [x, z] of MASTS) {
     b.box(1.4, 0.4, 1.4, 'concrete', [x, 0.2, z])
     b.cyl(0.3, 26, 'sSilver', [x, 13.2, z], { seg: 10, rTop: 0.14 })
     b.cyl(1.3, 0.25, 'sDark', [x, 26.3, z], { seg: 12 })
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2
-      b.box(0.5, 0.35, 0.3, 'sWhite', [x + Math.cos(a) * 1.3, 26.0, z + Math.sin(a) * 1.3], -a + Math.PI / 2)
+      b.box(0.6, 0.3, 0.34, 'lamp', [x + Math.cos(a) * 1.3, 26.0, z + Math.sin(a) * 1.3], -a + Math.PI / 2)
     }
   }
   // Wind sock near the flare
@@ -256,7 +268,6 @@ function vehicles(b: Builder) {
   pickup(-113.7, -41.2, Math.PI / 2)
   pickup(-102.1, -41.2, -Math.PI / 2)
   pickup(-60, -49.6, 0)
-  pickup(-82, 52, Math.PI / 2)
 }
 
 export function buildScenery(): THREE.Group {

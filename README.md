@@ -5,7 +5,11 @@ application rather than a widget inside a dashboard. Orbit the plant, click any 
 the 16 tagged assets to inspect it, switch between four views of the same model,
 and trigger incidents to watch them develop and be diagnosed.
 
-![Overview of the plant in the physical view](docs/overview.jpg)
+![Overview of the plant at golden hour](docs/overview.jpg)
+
+| Night, with the site lit | Close-up with lens blur |
+| --- | --- |
+| ![The plant at night](docs/night.jpg) | ![Amine contactor at night](docs/closeup-night.jpg) |
 
 > **Sahra-1 is a fictional facility.** Every reading in the app is synthetic,
 > produced by a simplified process simulation that runs in the browser. It is not
@@ -20,7 +24,8 @@ and trigger incidents to watch them develop and be diagnosed.
   by 26 routed pipe streams on a pipe rack, on a site with roads, buildings,
   fence and lighting.
 - **Four views of the same model**
-  - *Physical*: painted steel, cladding and concrete under desert daylight.
+  - *Physical*: painted steel, cladding and concrete, at midday, golden hour or
+    night. See "The physical view" below.
   - *Health*: the site turns to clay and each asset takes its condition colour.
   - *Flow*: a dark site with every stream coloured by service and animated at a
     speed and width that follow its simulated flow; the current bottleneck glows.
@@ -41,6 +46,25 @@ and trigger incidents to watch them develop and be diagnosed.
   most-likely cause with a confidence, and offers the actions. It is a
   **rule-based diagnostic over the simulated telemetry, not a language model**,
   and the panel is labelled that way. See "Connecting Gemini" below.
+
+### The physical view
+
+- **Time of day.** A switch at the bottom left moves the sun: midday, a low
+  golden-hour sun with long shadows, or night. After dark the site lights
+  itself: lamp fittings on every platform, stair tower, pipe rack bay and mast,
+  lit control-room windows, floodlit process areas and red obstruction beacons
+  on the tall structures. Reflections are re-rendered for each time of day.
+- **Worn surfaces.** Paint is sun-faded and rain-streaked, cladding shows its
+  sheet joints, concrete has expansion joints and stains, sand drifts across
+  the roads and settles on flat tops, and the desert floor carries wind ripples
+  and tonal drifts. All of it is computed in the shader from position, so there
+  are still no texture downloads, and it fades out in the diagram views where
+  colour carries data.
+- **Lens.** Selecting an asset pulls focus on it and softly blurs the rest of
+  the plant. There is a light vignette and grade on top.
+- **Life.** The flare smokes when it is taking real load and lights the site at
+  night, the heater stack and turbine exhaust carry a faint haze, and a pickup
+  patrols the service road.
 
 | Flow view | Exploded compressor during a bearing fault |
 | --- | --- |
@@ -69,6 +93,7 @@ sub-path.
 | Click an asset or its label | Select and fly to it |
 | Click empty ground, or `Esc` | Back to the overview |
 | `1` to `4` | Physical, Health, Flow, Thermal |
+| Day / Golden hour / Night (bottom left) | Time of day in the physical view |
 
 Append `?dpr=2` to the URL to pin the render resolution when taking stills.
 
@@ -91,10 +116,14 @@ src/
     builder.ts    Merges primitives into one mesh per material
     equipment.ts  One builder per asset type, incl. the separable compressor
     scenery.ts    Pads, roads, pipe rack, buildings, fence, dunes
-    materials.ts  Shared palette with one colour per view mode
+    materials.ts  Shared palette with one colour per view mode, and the
+                  procedural surface wear
+    environment.ts  Reflection maps for day, golden hour and night
     Assets.tsx    Asset nodes, hit areas, labels, fans, exploded internals
     Piping.tsx    Stream tubes and the animated flow overlay
-    Atmosphere.tsx, CameraRig.tsx, Effects.tsx, Flame.tsx
+    Atmosphere.tsx  Sky, sun, fog and site lighting for every look
+    Life.tsx      Beacons, smoke and exhaust plumes, the patrol pickup
+    CameraRig.tsx, Effects.tsx, Flame.tsx
   ui/         The HUD: top bar, asset list, inspector, copilot, charts, legend
 ```
 
@@ -105,7 +134,7 @@ compressor capacity and treating performance, so an incident in one unit shows
 up downstream.
 
 Stack: React 19, TypeScript, Vite, three.js, @react-three/fiber, drei,
-postprocessing (ambient occlusion, outlines, bloom), zustand.
+postprocessing (ambient occlusion, depth of field, outlines, bloom), zustand.
 
 ## Taking it further
 

@@ -2,12 +2,14 @@ import { create } from 'zustand'
 import { sim, type SimAction } from '../sim/engine'
 import type { CopilotTopic } from '../sim/copilot'
 import { ASSET_IDS } from '../sim/plant'
-import type { Alarm, AssetId, Kpis, ScenarioId, ScenarioState, SimEvent, Status, ViewMode } from '../sim/types'
+import type { Alarm, AssetId, Daylight, Kpis, ScenarioId, ScenarioState, SimEvent, Status, ViewMode } from '../sim/types'
 
 const TICK_MS = 500
 
 export interface AppState {
   mode: ViewMode
+  /** Time of day in the physical view. */
+  daylight: Daylight
   selected: AssetId | null
   hovered: AssetId | null
   /** Exploded view of the selected compressor train. */
@@ -32,6 +34,7 @@ export interface AppState {
   userMoved: boolean
 
   setMode: (mode: ViewMode) => void
+  setDaylight: (daylight: Daylight) => void
   select: (id: AssetId | null) => void
   hover: (id: AssetId | null) => void
   setExploded: (on: boolean) => void
@@ -65,6 +68,7 @@ function snapshot() {
 
 export const useApp = create<AppState>((set, get) => ({
   mode: 'physical',
+  daylight: 'golden',
   selected: null,
   hovered: null,
   exploded: false,
@@ -79,6 +83,7 @@ export const useApp = create<AppState>((set, get) => ({
   ...snapshot(),
 
   setMode: (mode) => set({ mode }),
+  setDaylight: (daylight) => set({ daylight }),
   select: (id) => set((s) => ({ selected: id, exploded: id === s.selected ? s.exploded : false, userMoved: true })),
   hover: (id) => {
     if (get().hovered !== id) set({ hovered: id })
@@ -132,3 +137,6 @@ export function stopSimulation() {
 
 /** Re-render on every simulation publish. */
 export const useTick = () => useApp((s) => s.tick)
+
+/** True when the scene is dark, so the HUD and effects should use their dark set-up. */
+export const isDarkScene = (s: Pick<AppState, 'mode' | 'daylight'>) => s.mode === 'flow' || s.mode === 'thermal' || (s.mode === 'physical' && s.daylight === 'night')

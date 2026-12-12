@@ -9,7 +9,7 @@ import type { Service, StreamDef } from '../sim/types'
 import { useApp } from '../state/store'
 import { Builder, samplePath, type Axis, type V3 } from './builder'
 import { thermalColor, thermalGlow } from './colors'
-import { MAT } from './materials'
+import { applyWeather, MAT } from './materials'
 import { BEND } from './scenery'
 
 const PAINT: Record<Service, { color: string; metalness: number; roughness: number }> = {
@@ -64,11 +64,13 @@ function buildStream(def: StreamDef): Built {
   const fit = group.children.find((c) => c.name === 'steel') as THREE.Mesh | undefined
   const p = PAINT[def.service]
   const service = new THREE.Color(SERVICE_COLOR[def.service])
+  const material = new THREE.MeshStandardMaterial({ color: p.color, metalness: p.metalness, roughness: p.roughness })
+  applyWeather(material, 'paint')
   return {
     def,
     tube,
     fittings: fit ? fit.geometry : null,
-    material: new THREE.MeshStandardMaterial({ color: p.color, metalness: p.metalness, roughness: p.roughness }),
+    material,
     paint: new THREE.Color(p.color),
     service,
     glow: service.clone().lerp(WHITE, 0.35).multiplyScalar(2.4),

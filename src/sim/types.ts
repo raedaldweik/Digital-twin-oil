@@ -17,6 +17,9 @@ export type AssetId =
   | 'FL-001'
 
 export type Status = 'healthy' | 'watch' | 'degraded' | 'critical' | 'offline'
+/** Lighting of the physical view. */
+export type Daylight = 'day' | 'golden' | 'night'
+
 export type ViewMode = 'physical' | 'health' | 'flow' | 'thermal'
 
 /** Which process variable scales a tag with plant load. */

@@ -8,7 +8,8 @@ import { Atmosphere } from './Atmosphere'
 import { CameraRig } from './CameraRig'
 import { Effects } from './Effects'
 import { Flame } from './Flame'
-import { MAT, makeSandTexture } from './materials'
+import { Life } from './Life'
+import { applyWeather, MAT, makeSandTexture, type Weather } from './materials'
 import { Piping } from './Piping'
 import { buildGantry, buildGroundGeometry, buildScenery } from './scenery'
 
@@ -40,6 +41,7 @@ function Gantry() {
       if (!mesh.isMesh) return
       const src = mesh.material as THREE.MeshStandardMaterial
       const own = src.clone()
+      if (src.userData.weather) applyWeather(own, src.userData.weather as Weather)
       mesh.material = own
       mats.push({ src, own })
     })
@@ -55,6 +57,7 @@ function Gantry() {
     group.visible = k > 0.02
     for (const { src, own } of mats) {
       own.color.copy(src.color)
+      own.emissiveIntensity = src.emissiveIntensity
       own.envMapIntensity = src.envMapIntensity
       if (own.envMap !== src.envMap || own.transparent === solid) {
         own.envMap = src.envMap
@@ -88,6 +91,8 @@ export function Scene() {
   const select = useApp((s) => s.select)
   // Start sharp, and drop to one render pixel per CSS pixel if the device cannot hold the frame rate.
   const [dpr, setDpr] = useState<number | [number, number]>(FORCED_DPR || [1, 1.75])
+  const [lite, setLite] = useState(false)
+  const declines = useRef(0)
   return (
     <SceneBoundary>
       <Canvas
@@ -103,15 +108,26 @@ export function Scene() {
           if (useApp.getState().selected) select(null)
         }}
       >
-        {!FORCED_DPR && <PerformanceMonitor flipflops={2} onDecline={() => setDpr(1)} />}
+        {!FORCED_DPR && (
+          <PerformanceMonitor
+            flipflops={2}
+            onDecline={() => {
+              // A struggling device first loses resolution, then the lens blur.
+              declines.current += 1
+              setDpr(1)
+              if (declines.current > 1) setLite(true)
+            }}
+          />
+        )}
         <Atmosphere />
         <Site />
         <Gantry />
         <Assets />
         <Piping />
         <Flame />
+        <Life />
         <CameraRig />
-        <Effects />
+        <Effects lite={lite} />
       </Canvas>
     </SceneBoundary>
   )
