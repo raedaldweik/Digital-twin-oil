@@ -9,20 +9,14 @@ import { CameraRig } from './CameraRig'
 import { Effects } from './Effects'
 import { Flame } from './Flame'
 import { Life } from './Life'
-import { applyWeather, MAT, makeSandTexture, type Weather } from './materials'
+import { applyWeather, MAT, type Weather } from './materials'
 import { Piping } from './Piping'
 import { buildGantry, buildGroundGeometry, buildScenery } from './scenery'
 
 /** Sand, pads, roads, pipe rack, buildings, fence: everything that is not a tagged asset. */
 function Site() {
   const scenery = useMemo(buildScenery, [])
-  const ground = useMemo(() => {
-    const sand = makeSandTexture()
-    sand.repeat.set(96, 96)
-    MAT.ground.map = sand
-    MAT.ground.needsUpdate = true
-    return buildGroundGeometry()
-  }, [])
+  const ground = useMemo(buildGroundGeometry, [])
   return (
     <>
       <mesh geometry={ground} material={MAT.ground} receiveShadow />

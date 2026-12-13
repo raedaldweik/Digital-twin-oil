@@ -165,11 +165,23 @@ function building(b: Builder, x: number, z: number, w: number, h: number, d: num
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.3, 0.14, 0.12, 'lamp', [x + sx * (w / 2 - 0.6), h - 0.5, z + sz * (d / 2 + 0.06)])
   b.box(w + 0.5, 0.3, d + 0.5, 'roof', [x, h + 0.15, z])
   b.box(w + 0.2, 0.3, d + 0.2, 'sDark', [x, 0.15, z])
+  // Parapet flashing, rainwater pipes at the corners, a personnel door in the end wall
+  b.box(w + 0.6, 0.08, d + 0.6, 'sDark', [x, h + 0.34, z])
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl(0.06, h - 0.3, 'sSilver', [x + sx * (w / 2 - 0.25), h / 2 + 0.15, z + sz * (d / 2 + 0.08)], { seg: 8 })
+  b.box(0.1, 2.15, 1.05, 'sDark', [x + w / 2 + 0.02, 1.38, z + d / 4])
+  b.box(0.5, 0.06, 1.5, 'roof', [x + w / 2 + 0.25, 2.6, z + d / 4])
+  b.box(0.9, 0.1, 1.5, 'concrete', [x + w / 2 + 0.45, 0.25, z + d / 4])
   if (!windows) return
   const n = Math.floor(w / 3.4)
   for (let i = 0; i < n; i++) {
     const wx = x - w / 2 + (w / n) * (i + 0.5)
-    for (const s of [-1, 1]) b.box(2.2, 1.5, 0.08, 'window', [wx, h * 0.58, z + s * (d / 2 + 0.01)])
+    for (const s of [-1, 1]) {
+      b.box(2.2, 1.5, 0.08, 'window', [wx, h * 0.58, z + s * (d / 2 + 0.01)])
+      // Frame, sill and a mullion
+      b.box(2.4, 0.08, 0.14, 'sDark', [wx, h * 0.58 + 0.79, z + s * (d / 2 + 0.03)])
+      b.box(2.5, 0.07, 0.2, 'sWhite', [wx, h * 0.58 - 0.79, z + s * (d / 2 + 0.05)])
+      for (const e of [-1.14, 0, 1.14]) b.box(0.07, 1.5, 0.12, 'sDark', [wx + e, h * 0.58, z + s * (d / 2 + 0.03)])
+    }
   }
 }
 
@@ -270,6 +282,67 @@ function vehicles(b: Builder) {
   pickup(-60, -49.6, 0)
 }
 
+/** The small things a working site collects: road lighting, firefighting gear, bollards, cable trays, a laydown yard. */
+function siteDetail(b: Builder) {
+  // Road lighting columns, arm reaching over the carriageway
+  const column = (x: number, z: number, dx: number, dz: number) => {
+    b.cyl(0.22, 0.25, 'concrete', [x, 0.12, z], { seg: 8 })
+    b.cyl(0.1, 8.6, 'sSilver', [x, 4.5, z], { seg: 8, rTop: 0.06 })
+    b.rod([x, 8.7, z], [x + dx * 1.8, 9.05, z + dz * 1.8], 0.045, 'sSilver', 6)
+    b.box(dx ? 0.8 : 0.3, 0.12, dz ? 0.8 : 0.3, 'lamp', [x + dx * 2.1, 9.02, z + dz * 2.1])
+  }
+  for (let x = -128; x <= 84; x += 30) column(x + 9, -53.2, 0, 1)
+  for (let x = -120; x <= 60; x += 30) column(x, 91.2, 0, -1)
+  for (let z = -30; z <= 70; z += 25) column(-87.2, z, 1, 0)
+  // Firewater monitors, each fed from below
+  const monitors: [number, number, number][] = [
+    [-36, -41.8, 1.2], [8, -41.8, 1.9], [44, -41.8, 1.4], [78, -41.8, 2.0], [-22, 8.5, -1.2], [62, 35, -2.0],
+    [-60, 40, -0.8], [-18, 44, -1.6], [72, 4, 0.4], [100, 37.5, -1.6], [-76.5, 8, 0.2], [20, 80.4, -1.4], [-40, 80.4, -1.7],
+  ]
+  for (const [x, z, a] of monitors) {
+    if (inRoad(x, z)) continue
+    b.box(0.6, 0.12, 0.6, 'concrete', [x, 0.06, z])
+    b.cyl(0.085, 1.0, 'sRed', [x, 0.6, z], { seg: 10 })
+    b.cyl(0.14, 0.05, 'sRed', [x, 0.3, z], { seg: 10 })
+    b.sphere(0.13, 'sRed', [x, 1.14, z], [1, 1, 1], 10)
+    b.rod([x, 1.14, z], [x + Math.cos(a) * 0.75, 1.5, z + Math.sin(a) * 0.75], 0.055, 'sRed', 8)
+    b.torus(0.12, 0.018, 'sDark', [x - Math.sin(a) * 0.2, 0.85, z + Math.cos(a) * 0.2], { axis: 'y', seg: 10, tubeSeg: 4 })
+  }
+  // Bollards where traffic passes close to equipment
+  const bollard = (x: number, z: number) => {
+    b.cyl(0.09, 1.0, 'yellow', [x, 0.5, z], { seg: 8 })
+    b.cyl(0.092, 0.12, 'sDark', [x, 0.78, z], { seg: 8 })
+  }
+  for (let x = -47; x <= -25; x += 3.6) bollard(x, -41)
+  for (let z = 12; z <= 40; z += 4) bollard(-77.4, z)
+  for (let x = 10; x <= 70; x += 6) bollard(x, -29.5)
+  // Cable trays down both sides of the pipe rack, on brackets off the columns
+  const len = RACK.x1 - RACK.x0
+  const cx = (RACK.x0 + RACK.x1) / 2
+  for (const s of [-1, 1]) {
+    b.box(len, 0.1, 0.6, 'sSilver', [cx, RACK.l1 - 0.9, s * (RACK.half + 0.62)])
+    for (let x = RACK.x0; x <= RACK.x1 + 0.1; x += RACK.bay) b.box(0.07, 0.07, 0.8, 'steel', [x, RACK.l1 - 1.0, s * (RACK.half + 0.55)])
+  }
+  // Laydown yard beside the workshop: containers, pipe on sleepers, a row of drums
+  const container = (x: number, z: number, rot: number, mat: 'sRed' | 'sGreen' | 'sDark' | 'sWhite') =>
+    b.at([x, 0, z], rot, () => {
+      b.box(6.06, 2.59, 2.44, mat, [0, 1.42, 0])
+      for (let i = 0; i < 22; i++) for (const sz of [-1, 1]) b.box(0.1, 2.3, 0.05, mat, [-2.9 + i * 0.276, 1.42, sz * 1.235])
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.16, 2.62, 0.16, 'sDark', [sx * 2.96, 1.42, sz * 1.15])
+      for (const sz of [-0.55, -0.2, 0.2, 0.55]) b.rod([3.05, 0.25, sz], [3.05, 2.6, sz], 0.022, 'sSilver', 5)
+      for (const sx of [-2.4, 2.4]) b.box(0.3, 0.12, 2.3, 'sDark', [sx, 0.06, 0])
+    })
+  container(-74, -62, 0, 'sGreen')
+  container(-74, -65.1, 0, 'sRed')
+  container(-62, -72, Math.PI / 2, 'sDark')
+  container(-64.5, -62, 0.06, 'sWhite')
+  for (let i = 0; i < 3; i++) b.box(0.25, 0.25, 4.2, 'sDark', [-78 + i * 4.5, 0.125, -81])
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 6 - row; i++) b.cyl(0.3, 11.6, 'steel', [-73.5, 0.55 + row * 0.53, -82.6 + (i + row * 0.5) * 0.62], { axis: 'x', seg: 14 })
+  for (let i = 0; i < 7; i++) {
+    b.cyl(0.29, 0.88, i % 3 === 0 ? 'sRed' : 'sGreen', [-88 + i * 0.7, 0.44, -59.2], { seg: 12 })
+  }
+}
+
 export function buildScenery(): THREE.Group {
   const b = new Builder()
   pads(b)
@@ -278,6 +351,7 @@ export function buildScenery(): THREE.Group {
   buildings(b)
   fenceAndLights(b)
   vehicles(b)
+  siteDetail(b)
   const group = b.build()
   group.name = 'scenery'
   return group

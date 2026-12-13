@@ -11,6 +11,10 @@ and trigger incidents to watch them develop and be diagnosed.
 | --- | --- |
 | ![The plant at night](docs/night.jpg) | ![Amine contactor at night](docs/closeup-night.jpg) |
 
+| Inlet compressor train | Under the pipe rack |
+| --- | --- |
+| ![Motor, gearbox and compressor on their skid](docs/detail-compressor.jpg) | ![Pipe rack columns and their shadows at midday](docs/detail-rack.jpg) |
+
 > **Sahra-1 is a fictional facility.** Every reading in the app is synthetic,
 > produced by a simplified process simulation that runs in the browser. It is not
 > an operational twin of any real plant, and the app says so on screen at all times.
@@ -54,19 +58,31 @@ and trigger incidents to watch them develop and be diagnosed.
   itself: lamp fittings on every platform, stair tower, pipe rack bay and mast,
   lit control-room windows, floodlit process areas and red obstruction beacons
   on the tall structures. Reflections are re-rendered for each time of day.
-- **Worn surfaces.** Paint is sun-faded and rain-streaked, cladding shows its
-  sheet joints, concrete has expansion joints and stains, sand drifts across
-  the roads and settles on flat tops, and the desert floor carries wind ripples
-  and tonal drifts. All of it is computed in the shader from position, so there
-  are still no texture downloads, and it fades out in the diagram views where
-  colour carries data.
+- **Light.** The sun does most of the lighting and the sky only fills, so
+  shadows are deep and everything sits on the ground. The shadow map follows
+  the camera: it covers the whole site from the overview and tightens to a few
+  centimetres per texel when you move in close.
+- **Surfaces.** Insulation cladding is laid in sheets with lapped joints, each
+  sheet a little dished so it reflects differently from its neighbour. Paint is
+  faded, rain-streaked and chipped to rust in places, concrete has pores,
+  hairline cracks and expansion joints, platforms are open bar grating,
+  buildings show their panel joints and the desert floor carries wind ripples.
+  All of it comes from one small detail texture generated at start-up and
+  applied in the shader, so there are still no texture downloads, and it fades
+  out in the diagram views where colour carries data.
+- **Steelwork and fittings.** Columns and beams are rolled H-sections on base
+  plates, flanges are bolted pairs, handrails have toe plates, concrete has
+  chamfered edges. The compressor trains carry the most detail: finned motor,
+  ribbed gearbox, bolted casing covers, lube oil console, gauge boards and a
+  local panel.
 - **Lens.** Selecting an asset pulls focus on it and softly blurs the rest of
-  the plant. There is a light vignette and grade on top.
+  the plant. A light grade, a vignette, a touch of sharpening and a trace of
+  film grain finish the picture.
 - **Life.** The flare smokes when it is taking real load and lights the site at
   night, the heater stack and turbine exhaust carry a faint haze, and a pickup
   patrols the service road.
 
-| Flow view | Exploded compressor during a bearing fault |
+| Flow view | Exploded compressor |
 | --- | --- |
 | ![Flow view](docs/flow.jpg) | ![Exploded compressor](docs/exploded.jpg) |
 
@@ -100,8 +116,8 @@ Append `?dpr=2` to the URL to pin the render resolution when taking stills.
 ## How it is built
 
 No 3D model files are downloaded. Every piece of equipment is generated in code
-from primitives, which keeps the whole scene to roughly 250,000 triangles in
-about 290 draw calls, loads instantly, and means each object is addressable by
+from primitives, which keeps the whole scene to roughly 430,000 triangles in
+about 320 meshes, loads instantly, and means each object is addressable by
 its tag from the start.
 
 ```
@@ -113,11 +129,13 @@ src/
     copilot.ts  Rule-based investigations (the seam for a language model)
   state/      Zustand store: selection, view mode, and a 2 Hz snapshot of the sim
   scene/      React Three Fiber scene
-    builder.ts    Merges primitives into one mesh per material
+    builder.ts    Merges primitives into one mesh per material; draws steel
+                  members as H-sections and lays texture coordinates in metres
     equipment.ts  One builder per asset type, incl. the separable compressor
-    scenery.ts    Pads, roads, pipe rack, buildings, fence, dunes
+    scenery.ts    Pads, roads, pipe rack, buildings, fence, site detail, dunes
     materials.ts  Shared palette with one colour per view mode, and the
-                  procedural surface wear
+                  surface shaders (cladding, paint, concrete, grating, sand)
+    detail.ts     The generated detail texture those shaders sample
     environment.ts  Reflection maps for day, golden hour and night
     Assets.tsx    Asset nodes, hit areas, labels, fans, exploded internals
     Piping.tsx    Stream tubes and the animated flow overlay

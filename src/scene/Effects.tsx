@@ -1,6 +1,6 @@
-import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Outline, SMAA, ToneMapping, Vignette } from '@react-three/postprocessing'
+import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Outline, SMAA, ToneMapping, Vignette, wrapEffect } from '@react-three/postprocessing'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BlendFunction, KernelSize, ToneMappingMode, type DepthOfFieldEffect } from 'postprocessing'
+import { BlendFunction, Effect, EffectAttribute, KernelSize, ToneMappingMode, type DepthOfFieldEffect } from 'postprocessing'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { ASSET_IDS } from '../sim/plant'
@@ -11,6 +11,37 @@ import { assetRoots, meshesFor } from './registry'
 const _box = new THREE.Box3()
 const _sphere = new THREE.Sphere()
 const _eye = new THREE.Vector3()
+
+const FINISH = /* glsl */ `
+  uniform float sharpness;
+  uniform float grain;
+  void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+    vec3 c = inputColor.rgb;
+    vec3 around = texture2D(inputBuffer, uv + vec2(texelSize.x, 0.0)).rgb + texture2D(inputBuffer, uv - vec2(texelSize.x, 0.0)).rgb
+      + texture2D(inputBuffer, uv + vec2(0.0, texelSize.y)).rgb + texture2D(inputBuffer, uv - vec2(0.0, texelSize.y)).rgb;
+    // The clamp keeps hard silhouettes from growing halos; only fine texture is lifted.
+    c += clamp(c - around * 0.25, -0.07, 0.07) * sharpness;
+    float l = clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    float n = fract(sin(dot(floor(uv * resolution) + fract(time) * 173.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    c += n * grain * sqrt(l) * (1.0 - 0.5 * l);
+    outputColor = vec4(max(c, 0.0), inputColor.a);
+  }
+`
+
+/** The last touch a camera gives a picture: fine detail lifted a little, and a trace of grain so that flat areas are not perfectly clean. */
+class FinishEffect extends Effect {
+  constructor({ sharpness = 0.6, grain = 0.03 }: { sharpness?: number; grain?: number } = {}) {
+    super('FinishEffect', FINISH, {
+      attributes: EffectAttribute.CONVOLUTION,
+      uniforms: new Map([
+        ['sharpness', new THREE.Uniform(sharpness)],
+        ['grain', new THREE.Uniform(grain)],
+      ]),
+    })
+  }
+}
+
+const Finish = wrapEffect(FinishEffect)
 
 /**
  * Lens blur behind and in front of the inspected asset, so a close-up reads
@@ -63,7 +94,8 @@ function Focus() {
 
 /**
  * Ambient occlusion, lens blur on close-ups, selection and alarm outlines,
- * bloom on hot and glowing things, tone mapping and a light grade.
+ * bloom on hot and glowing things, tone mapping, a light grade, and a final
+ * sharpen-and-grain pass.
  */
 export function Effects({ lite = false }: { lite?: boolean }) {
   const selected = useApp((s) => s.selected)
@@ -129,6 +161,7 @@ export function Effects({ lite = false }: { lite?: boolean }) {
       <BrightnessContrast contrast={physical ? 0.06 : 0} />
       <Vignette offset={0.32} darkness={physical ? (dark ? 0.6 : 0.42) : 0.28} />
       <SMAA />
+      {!lite && <Finish sharpness={physical ? 0.7 : 0.35} grain={physical ? 0.035 : 0} />}
     </EffectComposer>
   )
 }

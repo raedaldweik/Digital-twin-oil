@@ -16,8 +16,8 @@ interface Look {
   sunI: number
   /** Sun (or moon) elevation in degrees. */
   elevation: number
-  /** Vertical extent of the shadow frustum, which depends on the sun's height. */
-  shadow: [top: number, bottom: number]
+  /** Camera exposure for this look. */
+  exposure: number
   hemiSky: string
   hemiGround: string
   hemiI: number
@@ -41,21 +41,21 @@ interface Look {
   weather: number
 }
 
-const DIAGRAM = { elevation: 48.5, shadow: [150, -135] as [number, number], env: 'day' as EnvKey, stars: 0, cloud: '#000000', cloudAmt: 0, lamps: 0, windows: 0, floods: 0, weather: 0 }
+const DIAGRAM = { elevation: 48.5, exposure: 1, env: 'day' as EnvKey, stars: 0, cloud: '#000000', cloudAmt: 0, lamps: 0, windows: 0, floods: 0, weather: 0 }
 
 const LOOKS: Record<LookKey, Look> = {
   day: {
-    zenith: '#8fb4d6', horizon: '#eee0c6', sun: '#fff0d8', sunI: 3.5, elevation: 48.5, shadow: [150, -135],
-    hemiSky: '#dfe9f6', hemiGround: '#d6bd93', hemiI: 0.7, env: 'day', envI: 0.9, glow: 1, fogNear: 700, fogFar: 2700,
+    zenith: '#3f78c2', horizon: '#d3dfe9', sun: '#fff6ea', sunI: 9.5, elevation: 48.5, exposure: 0.62,
+    hemiSky: '#bcd3f2', hemiGround: '#e2c79a', hemiI: 1.5, env: 'day', envI: 0.46, glow: 1, fogNear: 700, fogFar: 2700,
     stars: 0, cloud: '#ffffff', cloudAmt: 0.6, lamps: 0, windows: 0, floods: 0, flare: 0.07, weather: 1,
   },
   golden: {
-    zenith: '#6686ba', horizon: '#f3d3ac', sun: '#ffcb93', sunI: 6.6, elevation: 17, shadow: [112, -62],
-    hemiSky: '#b9c7ef', hemiGround: '#c9a67c', hemiI: 0.85, env: 'golden', envI: 0.85, glow: 1.3, fogNear: 420, fogFar: 2400,
+    zenith: '#4f6fb0', horizon: '#f6cfa0', sun: '#ffc288', sunI: 11.5, elevation: 17, exposure: 0.88,
+    hemiSky: '#a9bdf0', hemiGround: '#d2a878', hemiI: 1.5, env: 'golden', envI: 0.65, glow: 1.3, fogNear: 420, fogFar: 2400,
     stars: 0, cloud: '#ffdcb8', cloudAmt: 0.8, lamps: 1.5, windows: 0.55, floods: 0.1, flare: 0.3, weather: 1,
   },
   night: {
-    zenith: '#04070e', horizon: '#0f1929', sun: '#a9bde8', sunI: 1.0, elevation: 56, shadow: [152, -150],
+    zenith: '#04070e', horizon: '#0f1929', sun: '#a9bde8', sunI: 1.0, elevation: 56, exposure: 1,
     hemiSky: '#2c3a59', hemiGround: '#18130f', hemiI: 0.8, env: 'night', envI: 1, glow: 0.5, fogNear: 300, fogFar: 1900,
     stars: 1, cloud: '#1c2942', cloudAmt: 0.55, lamps: 6.5, windows: 2.6, floods: 1, flare: 0.7, weather: 1,
   },
@@ -70,6 +70,20 @@ const LOOK_KEYS = Object.keys(LOOKS) as LookKey[]
 const SUN_AZIMUTH = new THREE.Vector2(-150, 110).normalize()
 const SUN_DISTANCE = 300
 const SUN_TARGET = new THREE.Vector3(0, 0, -4)
+const UP = new THREE.Vector3(0, 1, 0)
+
+/** Shadow map: its half-width on the ground runs from a close-up to the whole site, in half-octave steps. */
+// Phones and tablets get a quarter of the shadow texels: their screens are small and their fill rate is not.
+const SHADOW_SIZE = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096
+const SHADOW_MIN = 42
+const SHADOW_MAX = 168
+const SHADOW_LEVELS = 4
+/** Height of the tallest thing that must still receive a shadow. */
+const TALLEST = 64
+
+const _focus = new THREE.Vector3()
+const _right = new THREE.Vector3()
+const _up = new THREE.Vector3()
 
 function sunDirection(elevation: number) {
   const el = THREE.MathUtils.degToRad(elevation)
@@ -113,6 +127,7 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uCloud;
   uniform float uCloudAmt;
   uniform float uTime;
+  uniform float uGain;
   varying vec3 vDir;
 
   float hash21(vec2 p) {
@@ -162,7 +177,7 @@ const SKY_FRAGMENT = /* glsl */ `
 
     // Sun or moon: a disc with glare around it.
     col += uSun * (smoothstep(0.99986, 0.99993, s) * 6.0 + pow(s, 900.0) * 2.0 + pow(s, 40.0) * 0.22 + pow(s, 6.0) * 0.06) * uGlow;
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(col * uGain, 1.0);
   }
 `
 
@@ -199,7 +214,7 @@ export function Atmosphere() {
   const state = useMemo(() => {
     const key = initialLook()
     const l = LOOKS[key]
-    return { dir: looks[key].dir.clone(), top: l.shadow[0], bottom: l.shadow[1], envI: l.envI, lamps: l.lamps, windows: l.windows, floods: l.floods, flare: l.flare, weather: l.weather, envKey: l.env, envDip: 1 }
+    return { dir: looks[key].dir.clone(), exposure: l.exposure, level: SHADOW_LEVELS, envI: l.envI, lamps: l.lamps, windows: l.windows, floods: l.floods, flare: l.flare, weather: l.weather, envKey: l.env, envDip: 1 }
   }, [looks])
 
   const sky = useMemo(() => {
@@ -222,6 +237,7 @@ export function Atmosphere() {
         uCloud: { value: looks[key].cloud.clone() },
         uCloudAmt: { value: l.cloudAmt },
         uTime: { value: 0 },
+        uGain: { value: 1 / l.exposure },
       },
     })
   }, [looks])
@@ -230,6 +246,7 @@ export function Atmosphere() {
     const l = LOOKS[initialLook()]
     return new THREE.Fog(l.horizon, l.fogNear, l.fogFar)
   }, [])
+  const haze = useMemo(() => new THREE.Color(LOOKS[initialLook()].horizon), [])
 
   const environments = useMemo(() => bakeEnvironments(gl, { day: looks.day.dir, golden: looks.golden.dir, night: looks.night.dir }), [gl, looks])
 
@@ -250,15 +267,13 @@ export function Atmosphere() {
     const light = sun.current
     if (!light) return
     const cam = light.shadow.camera
-    cam.left = -168
-    cam.right = 168
     cam.near = 20
     cam.far = 720
     light.target.position.copy(SUN_TARGET)
     light.target.updateMatrixWorld()
   }, [])
 
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, camera, controls }, dt) => {
     const { mode, daylight } = useApp.getState()
     const key: LookKey = mode === 'physical' ? daylight : mode
     const target = LOOKS[key]
@@ -274,25 +289,62 @@ export function Atmosphere() {
     u.uStars.value += (target.stars - u.uStars.value) * a
     u.uCloudAmt.value += (target.cloudAmt - u.uCloudAmt.value) * a
     u.uTime.value = clock.elapsedTime
-    fog.color.lerp(c.horizon, a)
+    haze.lerp(c.horizon, a)
     fog.near += (target.fogNear - fog.near) * a
     fog.far += (target.fogFar - fog.far) * a
 
-    // The sun travels between looks, and the shadow frustum follows its height.
+    // The sun travels between looks.
     state.dir.lerp(c.dir, a).normalize()
-    state.top += (target.shadow[0] - state.top) * a
-    state.bottom += (target.shadow[1] - state.bottom) * a
     u.uSunDir.value.copy(state.dir)
+    // The sky and the haze are authored as they should appear, so the exposure is divided back out of them.
+    state.exposure += (target.exposure - state.exposure) * a
+    gl.toneMappingExposure = state.exposure
+    u.uGain.value = 1 / state.exposure
+    fog.color.copy(haze).multiplyScalar(1 / state.exposure)
     if (sun.current) {
       const light = sun.current
-      light.position.copy(SUN_TARGET).addScaledVector(state.dir, SUN_DISTANCE)
       light.color.lerp(c.sun, a)
       light.intensity += (target.sunI - light.intensity) * a
+
+      // The shadow map covers only what the camera is looking at, so that a
+      // close-up gets shadows several times sharper than the overview does.
+      const rig = controls as unknown as { getTarget?: (v: THREE.Vector3) => THREE.Vector3 } | null
+      if (rig?.getTarget) rig.getTarget(_focus)
+      else _focus.copy(SUN_TARGET)
+      // From the camera's feet to well past the point it looks at.
+      const reach = Math.max(Math.hypot(camera.position.x - _focus.x, camera.position.z - _focus.z) * 0.85, camera.position.distanceTo(_focus) * 0.45)
+      const want = Math.log2(THREE.MathUtils.clamp(reach, SHADOW_MIN, SHADOW_MAX) / SHADOW_MIN) * 2
+      if (Math.abs(want - state.level) > 0.7) state.level = Math.round(want)
+      const radius = Math.min(SHADOW_MAX, SHADOW_MIN * Math.pow(2, state.level / 2))
+      if (radius >= SHADOW_MAX) _focus.copy(SUN_TARGET)
+      else {
+        _focus.x += (camera.position.x - _focus.x) * 0.2
+        _focus.z += (camera.position.z - _focus.z) * 0.2
+        _focus.y = 0
+        _focus.x = THREE.MathUtils.clamp(_focus.x, -150 + radius, 140 - radius)
+        _focus.z = THREE.MathUtils.clamp(_focus.z, -110 + radius, 110 - radius)
+      }
+      // Move the map in whole texels, or shadow edges would crawl as the camera moves.
+      _right.crossVectors(UP, state.dir).normalize()
+      _up.crossVectors(state.dir, _right).normalize()
+      const texel = (radius * 2) / SHADOW_SIZE
+      _focus.addScaledVector(_right, Math.round(_focus.dot(_right) / texel) * texel - _focus.dot(_right))
+      _focus.addScaledVector(_up, Math.round(_focus.dot(_up) / texel) * texel - _focus.dot(_up))
+      light.target.position.copy(_focus)
+      light.target.updateMatrixWorld()
+      light.position.copy(_focus).addScaledVector(state.dir, SUN_DISTANCE)
+      const sinEl = state.dir.y
+      const cosEl = Math.sqrt(Math.max(0, 1 - sinEl * sinEl))
+      const top = radius * sinEl + TALLEST * cosEl
+      const bottom = -radius * sinEl - 6 * cosEl
       const cam = light.shadow.camera
-      if (Math.abs(cam.top - state.top) > 0.01 || Math.abs(cam.bottom - state.bottom) > 0.01) {
-        cam.top = state.top
-        cam.bottom = state.bottom
+      if (Math.abs(cam.right - radius) > 0.01 || Math.abs(cam.top - top) > 0.05 || Math.abs(cam.bottom - bottom) > 0.05) {
+        cam.left = -radius
+        cam.right = radius
+        cam.top = top
+        cam.bottom = bottom
         cam.updateProjectionMatrix()
+        light.shadow.normalBias = Math.max(0.035, texel * 2.4)
       }
     }
     if (hemi.current) {
@@ -341,7 +393,7 @@ export function Atmosphere() {
         <sphereGeometry args={[1, 48, 24]} />
       </mesh>
       <hemisphereLight ref={hemi} args={[first.hemiSky, first.hemiGround, first.hemiI]} />
-      <directionalLight ref={sun} color={first.sun} intensity={first.sunI} castShadow shadow-mapSize={[4096, 4096]} shadow-bias={-0.0004} shadow-normalBias={0.28} shadow-radius={2.2} />
+      <directionalLight ref={sun} color={first.sun} intensity={first.sunI} castShadow shadow-mapSize={[SHADOW_SIZE, SHADOW_SIZE]} shadow-bias={-0.0004} shadow-normalBias={0.2} shadow-radius={1.6} />
       {FLOODS.map((f, i) => (
         <pointLight key={i} ref={(l) => void (floods.current[i] = l)} position={f.at} color={f.color} intensity={0} decay={2} distance={f.reach} />
       ))}

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MAT, type MatKey } from './materials'
 
@@ -15,6 +16,47 @@ function orient(geo: THREE.BufferGeometry, axis: Axis) {
   if (axis === 'x') geo.rotateZ(-Math.PI / 2)
   else if (axis === 'z') geo.rotateX(Math.PI / 2)
   return geo
+}
+
+const TAU = Math.PI * 2
+
+/*
+ * Texture coordinates are rewritten in metres on every primitive: U runs
+ * around a round part or across a flat one, V runs along it. The surface
+ * shaders use them to lay out sheet joints, grating bars and wall panels.
+ */
+
+function boxUV(g: THREE.BufferGeometry, w: number, h: number, d: number) {
+  const uv = g.attributes.uv
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]]
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) uv.setXY(f * 4 + k, uv.getX(f * 4 + k) * dims[f][0], uv.getY(f * 4 + k) * dims[f][1])
+}
+
+function cylUV(g: THREE.BufferGeometry, r: number, len: number, seg: number) {
+  const uv = g.attributes.uv
+  const side = (seg + 1) * 2
+  for (let i = 0; i < uv.count; i++) {
+    if (i < side) uv.setXY(i, uv.getX(i) * TAU * r, uv.getY(i) * len)
+    else uv.setXY(i, (uv.getX(i) - 0.5) * 2 * r, (uv.getY(i) - 0.5) * 2 * r)
+  }
+}
+
+function torusUV(g: THREE.BufferGeometry, R: number, r: number, arc: number) {
+  const uv = g.attributes.uv
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * TAU * r, uv.getX(i) * R * arc)
+}
+
+/** Enough sides that a round part shows no facets at the distance it is usually seen from. */
+const roundness = (r: number) => (r >= 2.5 ? 56 : r >= 1.2 ? 44 : r >= 0.6 ? 32 : r >= 0.3 ? 22 : r >= 0.12 ? 14 : 0)
+
+/** The long axis of a box that has the proportions of a rolled steel member, if it has them. */
+function memberAxis(w: number, h: number, d: number): Axis | null {
+  const dims = [w, h, d]
+  const i = w >= h && w >= d ? 0 : h >= d ? 1 : 2
+  const a = dims[(i + 1) % 3]
+  const b = dims[(i + 2) % 3]
+  if (dims[i] < 2.5 * Math.max(a, b) || Math.min(a, b) < 0.16 || Math.max(a, b) > 0.75) return null
+  return i === 0 ? 'x' : i === 1 ? 'y' : 'z'
 }
 
 export interface PathPiece {
@@ -106,16 +148,58 @@ export class Builder {
     return this
   }
 
+  /**
+   * Box centred at `pos`. Two kinds of box are drawn as what they stand for:
+   * a steel bar with the proportions of a column or beam becomes an H-section,
+   * and a concrete block gets its arrises taken off.
+   */
   box(w: number, h: number, d: number, mat: MatKey, pos: V3, rotY = 0): this {
-    const g = new THREE.BoxGeometry(w, h, d)
+    const axis = mat === 'steel' ? memberAxis(w, h, d) : null
+    if (axis) return this.section(w, h, d, axis, mat, pos, rotY)
+    let g: THREE.BufferGeometry
+    if (mat === 'concrete' && Math.min(w, h, d) >= 0.25) g = new RoundedBoxGeometry(w, h, d, 1, Math.min(0.045, Math.min(w, h, d) * 0.12))
+    else {
+      g = new THREE.BoxGeometry(w, h, d)
+      boxUV(g, w, h, d)
+    }
     if (rotY) g.rotateY(rotY)
     g.translate(pos[0], pos[1], pos[2])
     return this.add(g, mat)
   }
 
+  /** H-section filling the envelope `w` x `h` x `d`, with its length along `axis`. Columns also get a base plate. */
+  private section(w: number, h: number, d: number, axis: Axis, mat: MatKey, pos: V3, rotY: number): this {
+    const plate = (pw: number, ph: number, pd: number, off: V3) => {
+      const g = new THREE.BoxGeometry(pw, ph, pd)
+      boxUV(g, pw, ph, pd)
+      g.translate(off[0], off[1], off[2])
+      if (rotY) g.rotateY(rotY)
+      g.translate(pos[0], pos[1], pos[2])
+      this.add(g, mat)
+    }
+    if (axis === 'y') {
+      const tf = Math.max(0.018, d * 0.1)
+      const tw = Math.max(0.014, w * 0.07)
+      for (const s of [-1, 1]) plate(w, h, tf, [0, 0, s * (d / 2 - tf / 2)])
+      plate(tw, h, d - 2 * tf, [0, 0, 0])
+      if (pos[1] - h / 2 + this.top.elements[13] < 0.8) plate(w + 0.22, 0.03, d + 0.22, [0, -h / 2 + 0.015, 0])
+    } else {
+      const tf = Math.max(0.018, h * 0.1)
+      const along = axis === 'x'
+      const tw = Math.max(0.014, (along ? d : w) * 0.08)
+      for (const s of [-1, 1]) plate(w, tf, d, [0, s * (h / 2 - tf / 2), 0])
+      plate(along ? w : tw, h - 2 * tf, along ? tw : d, [0, 0, 0])
+    }
+    return this
+  }
+
   /** Cylinder centred at `pos` with its axis along `axis`. */
   cyl(r: number, len: number, mat: MatKey, pos: V3, opts: { axis?: Axis; rTop?: number; seg?: number; open?: boolean } = {}): this {
-    const g = new THREE.CylinderGeometry(opts.rTop ?? r, r, len, opts.seg ?? 16, 1, opts.open ?? false)
+    const rTop = opts.rTop ?? r
+    // Concrete bases keep the sides they were given: some are meant to be octagons.
+    const seg = mat === 'concrete' ? (opts.seg ?? 16) : Math.max(opts.seg ?? 16, roundness(Math.max(r, rTop)))
+    const g = new THREE.CylinderGeometry(rTop, r, len, seg, 1, opts.open ?? false)
+    cylUV(g, Math.max(r, rTop), len, seg)
     orient(g, opts.axis ?? 'y')
     g.translate(pos[0], pos[1], pos[2])
     return this.add(g, mat)
@@ -123,6 +207,8 @@ export class Builder {
 
   sphere(r: number, mat: MatKey, pos: V3, scale: V3 = [1, 1, 1], seg = 20): this {
     const g = new THREE.SphereGeometry(r, seg, Math.max(8, Math.round(seg * 0.6)))
+    const uv = g.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * TAU * r, uv.getY(i) * Math.PI * r)
     g.scale(scale[0], scale[1], scale[2])
     g.translate(pos[0], pos[1], pos[2])
     return this.add(g, mat)
@@ -131,6 +217,7 @@ export class Builder {
   /** Ring around `axis`. `start`/`arc` are measured from +X toward +Z for a Y-axis ring. */
   torus(R: number, r: number, mat: MatKey, pos: V3, opts: { axis?: Axis; arc?: number; start?: number; seg?: number; tubeSeg?: number } = {}): this {
     const g = new THREE.TorusGeometry(R, r, opts.tubeSeg ?? 6, opts.seg ?? 28, opts.arc ?? Math.PI * 2)
+    torusUV(g, R, r, opts.arc ?? TAU)
     const axis = opts.axis ?? 'y'
     if (axis === 'y') {
       g.rotateX(Math.PI / 2)
@@ -145,10 +232,18 @@ export class Builder {
 
   /** Solid of revolution from [radius, height] pairs, around `axis`, based at `pos`. */
   lathe(profile: [number, number][], mat: MatKey, pos: V3, opts: { axis?: Axis; seg?: number } = {}): this {
+    const widest = profile.reduce((m, [r]) => Math.max(m, r), 0)
+    const seg = Math.max(opts.seg ?? 28, roundness(widest))
     const g = new THREE.LatheGeometry(
       profile.map(([r, y]) => new THREE.Vector2(r, y)),
-      opts.seg ?? 28,
+      seg,
     )
+    // U around the widest part, V along the profile, both in metres.
+    const n = profile.length
+    const run = [0]
+    for (let j = 1; j < n; j++) run.push(run[j - 1] + Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]))
+    const uv = g.attributes.uv
+    for (let i = 0; i <= seg; i++) for (let j = 0; j < n; j++) uv.setXY(i * n + j, (i / seg) * TAU * widest, run[j])
     orient(g, opts.axis ?? 'y')
     g.translate(pos[0], pos[1], pos[2])
     return this.add(g, mat)
@@ -176,6 +271,7 @@ export class Builder {
     const d = v(b).sub(va)
     const len = d.length()
     const g = new THREE.BoxGeometry(len, h, w)
+    boxUV(g, len, h, w)
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(X, d.normalize()))
     g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
     return this.add(g, mat)
@@ -187,6 +283,7 @@ export class Builder {
     const d = v(b).sub(va)
     const len = d.length()
     const g = new THREE.CylinderGeometry(r, r, len, seg, 1)
+    cylUV(g, r, len, seg)
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, d.normalize()))
     g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
     return this.add(g, mat)
@@ -194,18 +291,20 @@ export class Builder {
 
   /** Pipe along an orthogonal route with 90° elbows. */
   pipe(points: V3[], r: number, mat: MatKey, opts: { bend?: number; seg?: number } = {}): this {
-    const seg = opts.seg ?? 12
+    const seg = Math.max(opts.seg ?? 12, r >= 0.2 ? 20 : r >= 0.1 ? 14 : 8)
     for (const piece of pipePieces(points, opts.bend ?? r * 2.6)) {
       if (piece.kind === 'line') {
         const d = piece.b.clone().sub(piece.a)
         const len = d.length()
         if (len < 1e-4) continue
         const g = new THREE.CylinderGeometry(r, r, len, seg, 1, true)
+        cylUV(g, r, len, seg)
         g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, d.normalize()))
         g.translate((piece.a.x + piece.b.x) / 2, (piece.a.y + piece.b.y) / 2, (piece.a.z + piece.b.z) / 2)
         this.add(g, mat)
       } else {
-        const g = new THREE.TorusGeometry(piece.r!, r, seg, 8, Math.PI / 2)
+        const g = new THREE.TorusGeometry(piece.r!, r, seg, 12, Math.PI / 2)
+        torusUV(g, piece.r!, r, Math.PI / 2)
         const bx = piece.d2!.clone().negate()
         const by = piece.d1!.clone()
         const bz = new THREE.Vector3().crossVectors(bx, by)
@@ -216,9 +315,28 @@ export class Builder {
     return this
   }
 
-  /** Flange pair, as found where a pipe meets a nozzle. */
+  /** Bolted flange pair, as found where a pipe meets a nozzle. */
   flange(pos: V3, axis: Axis, r: number, mat: MatKey = 'steel'): this {
-    return this.cyl(r * 1.55, Math.max(0.12, r * 0.4), mat, pos, { axis, seg: 16 })
+    const i = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
+    const t = Math.max(0.045, r * 0.17)
+    for (const s of [-1, 1]) {
+      const p: V3 = [...pos]
+      p[i] += s * (t / 2 + 0.006)
+      this.cyl(r * 1.58, t, mat, p, { axis, seg: 20 })
+    }
+    const bolts = r < 0.2 ? 6 : r < 0.42 ? 8 : 12
+    const br = Math.max(0.016, r * 0.07)
+    for (let k = 0; k < bolts; k++) {
+      const a = ((k + 0.5) / bolts) * TAU
+      const u = Math.cos(a) * r * 1.3
+      const w = Math.sin(a) * r * 1.3
+      const p: V3 = axis === 'x' ? [pos[0], pos[1] + u, pos[2] + w] : axis === 'y' ? [pos[0] + u, pos[1], pos[2] + w] : [pos[0] + u, pos[1] + w, pos[2]]
+      const g = new THREE.CylinderGeometry(br, br, t * 2 + 0.012 + br * 2.6, 6, 1)
+      orient(g, axis)
+      g.translate(p[0], p[1], p[2])
+      this.add(g, mat)
+    }
+    return this
   }
 
   /** Short flanged stub from `pos`, pointing along `axis` for `len` (negative for the other way). */
@@ -288,10 +406,15 @@ export class Builder {
     const x1 = x + w / 2
     const z0 = z - d / 2
     const z1 = z + d / 2
-    if (rails.n) this.handrail([[x0, y, z0], [x1, y, z0]])
-    if (rails.s) this.handrail([[x0, y, z1], [x1, y, z1]])
-    if (rails.w) this.handrail([[x0, y, z0], [x0, y, z1]])
-    if (rails.e) this.handrail([[x1, y, z0], [x1, y, z1]])
+    // Handrail with a toe plate on each guarded edge
+    const guard = (a: V3, e: V3) => {
+      this.handrail([a, e])
+      this.beam([a[0], y + 0.05, a[2]], [e[0], y + 0.05, e[2]], 0.012, 0.1, 'steel')
+    }
+    if (rails.n) guard([x0, y, z0], [x1, y, z0])
+    if (rails.s) guard([x0, y, z1], [x1, y, z1])
+    if (rails.w) guard([x0, y, z0], [x0, y, z1])
+    if (rails.e) guard([x1, y, z0], [x1, y, z1])
     // Access platforms are lit: a fitting at each end of the long side.
     if (rails.n || rails.s || rails.e || rails.w) {
       const long = w >= d
@@ -308,12 +431,14 @@ export class Builder {
    * Angles are measured from +X toward +Z.
    */
   ringPlatform(y: number, rIn: number, rOut: number, start: number, arc: number): this {
-    const g = new THREE.CylinderGeometry(rOut, rOut, 0.08, Math.max(8, Math.round(arc * 5)), 1, false, Math.PI / 2 - (start + arc), arc)
+    const sides = Math.max(12, Math.round(arc * 8))
+    const g = new THREE.CylinderGeometry(rOut, rOut, 0.08, sides, 1, false, Math.PI / 2 - (start + arc), arc)
+    cylUV(g, rOut, 0.08, sides)
     g.translate(0, y - 0.04, 0)
     this.add(g, 'grating')
-    this.torus(rOut, 0.03, 'yellow', [0, y + 1.05, 0], { arc, start, seg: Math.round(arc * 6), tubeSeg: 5 })
-    this.torus(rOut, 0.022, 'yellow', [0, y + 0.55, 0], { arc, start, seg: Math.round(arc * 6), tubeSeg: 5 })
-    this.torus(rOut, 0.05, 'steel', [0, y - 0.1, 0], { arc, start, seg: Math.round(arc * 6), tubeSeg: 4 })
+    this.torus(rOut, 0.03, 'yellow', [0, y + 1.05, 0], { arc, start, seg: Math.round(arc * 8), tubeSeg: 5 })
+    this.torus(rOut, 0.022, 'yellow', [0, y + 0.55, 0], { arc, start, seg: Math.round(arc * 8), tubeSeg: 5 })
+    this.torus(rOut, 0.05, 'steel', [0, y - 0.1, 0], { arc, start, seg: Math.round(arc * 8), tubeSeg: 4 })
     const posts = Math.max(2, Math.round((arc * rOut) / 1.4))
     for (let i = 0; i <= posts; i++) {
       const a = start + (arc * i) / posts

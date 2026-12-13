@@ -698,14 +698,65 @@ export function compressorTrain(driver: 'motor' | 'turbine'): { base: THREE.Grou
   const b = new Builder()
   // Foundation and skid
   b.box(15.6, 0.3, 4.8, 'concrete', [0, 0.15, 0])
-  b.box(15, 0.35, 4.2, 'steel', [0, 0.47, 0])
+  // Fabricated skid: rolled sections round the edge and under each machine, with a plated deck between them
+  for (const z of [-1.95, 1.95]) b.box(15, 0.35, 0.3, 'steel', [0, 0.475, z])
+  for (const x of [-7.35, -5.5, -3.1, -0.95, 0.95, 2.6, 5.4, 7.35]) b.box(0.3, 0.35, 3.6, 'steel', [x, 0.475, 0])
+  b.box(14.6, 0.29, 3.7, 'steel', [0, 0.445, 0])
+  for (let i = 0; i < 9; i++)
+    for (const z of [-2.24, 2.24]) {
+      b.box(0.16, 0.02, 0.16, 'steel', [-7 + i * 1.75, 0.31, z])
+      b.cyl(0.028, 0.14, 'steel', [-7 + i * 1.75, 0.37, z], { seg: 6 })
+    }
   if (driver === 'motor') {
-    b.cyl(1.15, 3.6, 'blue', [-4.3, SHAFT_Y, 0], { axis: 'x', seg: 28 })
-    for (const x of [-6.2, -2.4]) b.cyl(1.0, 0.4, 'dark', [x, SHAFT_Y, 0], { axis: 'x', seg: 28 })
+    const MR = 1.15
+    b.cyl(MR, 3.6, 'blue', [-4.3, SHAFT_Y, 0], { axis: 'x', seg: 28 })
+    // Cooling fins along the frame, clear of the cooler above
+    for (let k = 0; k < 44; k++) {
+      const a = (k / 44) * TAU
+      if (Math.cos(a) > 0.55) continue
+      const fin = new THREE.BoxGeometry(3.2, 0.1, 0.026)
+      fin.translate(0, MR + 0.04, 0)
+      fin.rotateX(a)
+      fin.translate(-4.3, SHAFT_Y, 0)
+      b.add(fin, 'blue')
+    }
+    // Drive-end shield, and the fan cowl with its grille at the other end
+    b.lathe(
+      [
+        [MR, 0],
+        [MR * 0.94, 0.1],
+        [0.62, 0.26],
+        [0.36, 0.3],
+        [0.36, 0.5],
+        [0.001, 0.5],
+      ],
+      'blue',
+      [-2.5, SHAFT_Y, 0],
+      { axis: 'x', seg: 32 },
+    )
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * TAU
+      b.cyl(0.04, 0.08, 'steel', [-2.44, SHAFT_Y + Math.cos(a) * 1.02, Math.sin(a) * 1.02], { axis: 'x', seg: 6 })
+    }
+    b.cyl(MR * 0.97, 0.75, 'blue', [-6.47, SHAFT_Y, 0], { axis: 'x', seg: 32 })
+    b.cyl(0.98, 0.03, 'dark', [-6.86, SHAFT_Y, 0], { axis: 'x', seg: 32 })
+    for (const r of [0.25, 0.5, 0.75, 0.98]) b.torus(r, 0.022, 'steel', [-6.89, SHAFT_Y, 0], { axis: 'x', seg: 28, tubeSeg: 5 })
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU
+      b.rod([-6.89, SHAFT_Y + Math.cos(a) * 0.12, Math.sin(a) * 0.12], [-6.89, SHAFT_Y + Math.cos(a) * 0.98, Math.sin(a) * 0.98], 0.018, 'steel', 5)
+    }
+    // Top-mounted cooler with louvres
     b.box(3.3, 0.95, 2.1, 'blue', [-4.3, 3.75, 0])
     for (let i = -5; i <= 5; i++) b.box(0.05, 0.5, 2.14, 'dark', [-4.3 + i * 0.28, 3.75, 0])
+    b.box(3.4, 0.06, 2.2, 'blue', [-4.3, 4.25, 0])
+    for (const x of [-5.6, -3.0]) for (const z of [-0.8, 0.8]) b.torus(0.09, 0.025, 'steel', [x, 4.33, z], { axis: 'x', seg: 10, tubeSeg: 5 })
+    // Terminal box, with the power cable dropping to a conduit along the skid
     b.box(0.9, 0.9, 0.55, 'blue', [-4.3, 2.5, 1.35])
+    b.box(0.98, 0.98, 0.04, 'blue', [-4.3, 2.5, 1.645])
+    for (const x of [-4.68, -3.92]) for (const y of [2.12, 2.88]) b.cyl(0.03, 0.03, 'steel', [x, y, 1.67], { axis: 'z', seg: 6 })
+    b.pipe([[-4.3, 2.05, 1.45], [-4.3, 0.82, 1.45], [-4.3, 0.82, 2.0], [6.5, 0.82, 2.0], [6.5, 0.82, 1.5]], 0.045, 'dark', { seg: 8 })
     for (const x of [-5.5, -3.1]) b.box(0.5, 1.0, 2.5, 'dark', [x, 1.1, 0])
+    for (const x of [-5.5, -3.1]) for (const z of [-1.1, 1.1]) b.cyl(0.05, 0.1, 'steel', [x, 0.72, z], { seg: 6 })
   } else {
     // Gas turbine in an acoustic enclosure with inlet filter house and exhaust stack
     b.box(6.2, 3.1, 3.2, 'white', [-4.4, 2.2, 0])
@@ -729,28 +780,87 @@ export function compressorTrain(driver: 'motor' | 'turbine'): { base: THREE.Grou
       { seg: 20 },
     )
   }
-  // Gearbox and coupling guards
+  // Gearbox: split casing with a bolted joint, stiffening ribs, bearing caps, inspection cover and breather
+  b.box(2.3, 0.08, 2.4, 'steel', [0, 0.69, 0])
   b.box(1.9, 1.8, 2.0, 'dark', [0, 1.75, 0])
+  b.box(2.06, 0.1, 2.16, 'dark', [0, SHAFT_Y, 0])
+  for (let i = 0; i < 6; i++) for (const z of [-1.04, 1.04]) b.cyl(0.034, 0.17, 'steel', [-0.8 + i * 0.32, SHAFT_Y, z], { seg: 6 })
+  for (let i = 0; i < 6; i++) for (const x of [-0.99, 0.99]) b.cyl(0.034, 0.17, 'steel', [x, SHAFT_Y, -0.8 + i * 0.32], { seg: 6 })
+  for (const x of [-0.6, -0.2, 0.2, 0.6]) for (const z of [-1.02, 1.02]) b.box(0.05, 1.3, 0.07, 'dark', [x, 1.55, z])
+  for (const x of [-0.98, 0.98]) {
+    b.cyl(0.46, 0.1, 'dark', [x, SHAFT_Y, 0], { axis: 'x', seg: 24 })
+    b.cyl(0.3, 0.1, 'dark', [x, SHAFT_Y - 0.5, 0.52], { axis: 'x', seg: 20 })
+  }
   b.box(1.6, 0.2, 1.7, 'dark', [0, 2.75, 0])
-  b.cyl(0.36, 0.7, 'yellow', [-1.3, SHAFT_Y, 0], { axis: 'x', seg: 14 })
-  b.cyl(0.36, 0.5, 'yellow', [1.2, SHAFT_Y, 0], { axis: 'x', seg: 14 })
+  b.box(0.8, 0.04, 0.6, 'steel', [-0.2, 2.87, 0.25])
+  for (const x of [-0.55, 0.15]) for (const z of [0, 0.5]) b.cyl(0.025, 0.03, 'steel', [x, 2.9, z], { seg: 6 })
+  b.cyl(0.05, 0.22, 'silver', [0.5, 2.96, -0.5], { seg: 8 })
+  b.cyl(0.09, 0.07, 'silver', [0.5, 3.1, -0.5], { seg: 10 })
+  for (const x of [-0.6, 0.6]) b.torus(0.08, 0.022, 'steel', [x, 2.92, -0.6], { axis: 'x', seg: 10, tubeSeg: 5 })
+  // Coupling guards on their stands
+  b.cyl(0.36, 1.1, 'yellow', [-1.47, SHAFT_Y, 0], { axis: 'x', seg: 20 })
+  b.cyl(0.36, 0.5, 'yellow', [1.2, SHAFT_Y, 0], { axis: 'x', seg: 20 })
+  for (const x of [-1.47, 1.2]) for (const z of [-0.3, 0.3]) b.box(0.06, SHAFT_Y - 0.65, 0.06, 'yellow', [x, (SHAFT_Y + 0.65) / 2, z])
   // Casing pedestals and bearing pedestals
   for (const x of [2.6, 5.4]) b.box(0.6, 0.9, 2.7, 'dark', [x, 1.1, 0])
+  for (const x of [2.6, 5.4]) for (const z of [-1.2, 1.2]) b.cyl(0.05, 0.1, 'steel', [x, 0.72, z], { seg: 6 })
   for (const x of [1.55, 6.45]) b.box(0.45, 1.25, 0.9, 'dark', [x, 1.27, 0])
-  // Lube oil console
+  // Casing drain and vibration junction boxes
+  b.pipe([[4, SHAFT_Y - 1.1, 0.4], [4, 0.95, 0.4], [4, 0.95, -1.7]], 0.04, 'silver', { seg: 8 })
+  b.valve([4, 0.95, -1.3], 'z', 0.04)
+  for (const x of [1.55, 6.45]) {
+    b.box(0.3, 0.3, 0.12, 'white', [x, 1.5, 0.52])
+    b.pipe([[x, 1.35, 0.52], [x, 0.82, 0.52], [x, 0.82, 2.0]], 0.02, 'dark', { seg: 6 })
+  }
+  // Lube oil console: reservoir, twin pumps, twin filters, cooler, gauge board
   b.box(4.4, 0.2, 1.9, 'concrete', [-2.8, 0.1, 3.5])
   b.box(3.0, 1.2, 1.4, 'dark', [-3.4, 0.8, 3.5])
+  b.box(3.1, 0.05, 1.5, 'dark', [-3.4, 1.42, 3.5])
+  for (let i = 0; i < 7; i++) for (const z of [2.8, 4.2]) b.cyl(0.022, 0.03, 'steel', [-4.8 + i * 0.47, 1.46, z], { seg: 6 })
+  b.cyl(0.022, 0.8, 'silver', [-1.86, 0.85, 3.9], { seg: 6 })
+  for (const y of [0.5, 1.2]) b.cyl(0.02, 0.08, 'steel', [-1.88, y, 3.9], { axis: 'x', seg: 6 })
   for (const x of [-1.5, -0.9]) {
-    b.cyl(0.2, 0.9, 'blue', [x, 0.75, 3.2], { seg: 10 })
-    b.cyl(0.24, 0.3, 'dark', [x, 0.35, 3.2], { seg: 10 })
+    b.cyl(0.2, 0.9, 'blue', [x, 0.75, 3.2], { seg: 16 })
+    b.cyl(0.24, 0.3, 'dark', [x, 0.35, 3.2], { seg: 16 })
+    b.cyl(0.21, 0.1, 'dark', [x, 1.25, 3.2], { seg: 16 })
+    b.vessel(0.15, 0.5, 'silver', [x, 0.72, 4.0], { seg: 14 })
+    b.cyl(0.19, 0.03, 'steel', [x, 0.95, 4.0], { seg: 14 })
+    b.box(0.3, 0.24, 0.3, 'dark', [x, 0.32, 4.0])
   }
-  b.cyl(0.26, 1.6, 'silver', [-3.4, 1.7, 3.5], { axis: 'x', seg: 12 })
-  b.pipe([[-1.2, 1.3, 3.2], [-1.2, 1.3, 1.6], [1.5, 1.3, 1.6], [1.5, 1.3, 0.6]], 0.06, 'silver', { seg: 6 })
-  b.pipe([[-0.8, 1.1, 3.2], [-0.8, 1.1, 1.9], [6.5, 1.1, 1.9], [6.5, 1.1, 0.6]], 0.06, 'silver', { seg: 6 })
-  // Seal gas panel and local control panel
+  b.pipe([[-1.5, 1.13, 4.0], [-1.5, 1.3, 4.0], [-0.9, 1.3, 4.0], [-0.9, 1.13, 4.0]], 0.035, 'silver', { seg: 8, bend: 0.09 })
+  b.cyl(0.26, 1.6, 'silver', [-3.4, 1.76, 3.5], { axis: 'x', seg: 20 })
+  for (const x of [-4.22, -2.58]) b.cyl(0.3, 0.05, 'steel', [x, 1.76, 3.5], { axis: 'x', seg: 20 })
+  for (const x of [-3.9, -2.9]) b.box(0.08, 0.14, 0.5, 'dark', [x, 1.5, 3.5])
+  b.pipe([[-1.2, 1.3, 3.2], [-1.2, 1.3, 1.6], [1.5, 1.3, 1.6], [1.5, 1.3, 0.6]], 0.06, 'silver', { seg: 10 })
+  b.pipe([[-0.8, 1.1, 3.2], [-0.8, 1.1, 1.9], [6.5, 1.1, 1.9], [6.5, 1.1, 0.6]], 0.06, 'silver', { seg: 10 })
+  b.flange([-1.2, 1.3, 2.4], 'z', 0.06)
+  b.flange([3, 1.1, 1.9], 'x', 0.06)
+  b.valve([-0.1, 1.3, 1.6], 'x', 0.06)
+  b.box(0.05, 0.6, 0.05, 'steel', [-4.6, 1.74, 4.05])
+  b.box(0.62, 0.36, 0.06, 'white', [-4.6, 2.16, 4.05])
+  for (let i = 0; i < 3; i++) {
+    b.cyl(0.075, 0.03, 'dark', [-4.79 + i * 0.19, 2.16, 4.09], { axis: 'z', seg: 14 })
+    b.cyl(0.058, 0.034, 'white', [-4.79 + i * 0.19, 2.16, 4.092], { axis: 'z', seg: 14 })
+  }
+  // Seal gas panel with its gauges and tubing runs to both seals
   b.box(0.12, 1.2, 0.12, 'steel', [6.9, 1.2, -1.7])
   b.box(0.3, 1.2, 1.3, 'white', [6.9, 1.9, -1.7])
+  for (let i = 0; i < 4; i++) {
+    b.cyl(0.085, 0.03, 'dark', [7.06, 2.2, -2.15 + i * 0.3], { axis: 'x', seg: 14 })
+    b.cyl(0.066, 0.034, 'white', [7.062, 2.2, -2.15 + i * 0.3], { axis: 'x', seg: 14 })
+    b.cyl(0.035, 0.05, 'steel', [7.07, 1.75, -2.15 + i * 0.3], { axis: 'x', seg: 8 })
+  }
+  b.pipe([[6.8, 1.32, -1.4], [6.8, 1.0, -1.4], [6.3, 1.0, -1.4], [6.3, 1.0, -0.45]], 0.018, 'silver', { seg: 6, bend: 0.06 })
+  b.pipe([[6.8, 1.32, -1.95], [6.8, 0.9, -1.95], [1.7, 0.9, -1.95], [1.7, 0.9, -0.45]], 0.018, 'silver', { seg: 6, bend: 0.06 })
+  // Local control panel under a sun shade
   b.box(0.35, 1.8, 1.2, 'white', [7.1, 1.55, 1.3])
+  b.box(0.02, 0.42, 0.56, 'glass', [7.285, 2.0, 1.3])
+  b.box(0.03, 0.5, 0.64, 'dark', [7.277, 2.0, 1.3])
+  const lamps: MatKey[] = ['sGreen', 'sGreen', 'yellow', 'sRed']
+  lamps.forEach((m, i) => b.cyl(0.035, 0.04, m, [7.29, 1.58, 1.0 + i * 0.2], { axis: 'x', seg: 10 }))
+  b.box(0.02, 0.5, 0.9, 'dark', [7.28, 1.1, 1.3])
+  b.box(1.0, 0.04, 1.6, 'steel', [7.2, 2.62, 1.3])
+  for (const z of [0.56, 2.04]) b.box(0.05, 2.0, 0.05, 'steel', [6.82, 1.63, z])
   const base = b.build()
 
   const parts: CompressorPart[] = []
@@ -783,6 +893,28 @@ export function compressorTrain(driver: 'motor' | 'turbine'): { base: THREE.Grou
       wall.translate(x, SHAFT_Y, 0)
       pb.add(wall, 'casing')
     }
+    // End flanges, stiffening bands and the end-cover bolt circles
+    const t0 = upper ? Math.PI : 0
+    const band = (x: number, w: number, rise: number) => {
+      const g = new THREE.CylinderGeometry(R + rise, R + rise, w, 28, 1, true, t0, Math.PI)
+      g.rotateZ(-Math.PI / 2)
+      g.translate(x, SHAFT_Y, 0)
+      pb.add(g, 'casing')
+      for (const e of [x - w / 2, x + w / 2]) {
+        const lip = new THREE.RingGeometry(R, R + rise, 28, 1, upper ? 0 : Math.PI, Math.PI)
+        lip.rotateY(Math.PI / 2)
+        lip.translate(e, SHAFT_Y, 0)
+        pb.add(lip, 'casing')
+      }
+    }
+    band(x0 + 0.11, 0.22, 0.06)
+    band(x1 - 0.11, 0.22, 0.06)
+    for (const x of [mid - 0.83, mid, mid + 0.83]) band(x, 0.07, 0.035)
+    for (const [x, out] of [[x0, -1], [x1, 1]] as const)
+      for (let k = 0; k < 9; k++) {
+        const a = ((k + 0.5) / 9) * Math.PI - Math.PI / 2
+        pb.cyl(0.045, 0.1, 'steel', [x + out * 0.04, SHAFT_Y + (upper ? 1 : -1) * Math.cos(a) * (R - 0.13), Math.sin(a) * (R - 0.13)], { axis: 'x', seg: 6 })
+      }
     // Horizontal joint flanges
     const fy = SHAFT_Y + (upper ? 0.07 : -0.07)
     for (const z of [-R - 0.1, R + 0.1]) pb.box(len + 0.1, 0.14, 0.3, 'blue', [mid, fy, z])
@@ -801,6 +933,12 @@ export function compressorTrain(driver: 'motor' | 'turbine'): { base: THREE.Grou
     pb.cyl(0.44, 0.5, 'blue', [3, SHAFT_Y + R + 0.05, 0], { seg: 14 })
     pb.cyl(0.4, 0.5, 'blue', [5, SHAFT_Y + R + 0.05, 0], { seg: 14 })
     for (const x of [2.2, 5.8]) pb.torus(0.14, 0.04, 'steel', [x, SHAFT_Y + R + 0.1, 0.5], { axis: 'z', seg: 10, tubeSeg: 5 })
+    // Thermowells along the casing, and the maker's plate
+    for (const x of [2.5, 4, 5.5]) {
+      pb.cyl(0.026, 0.3, 'silver', [x, SHAFT_Y + R * 0.8 + 0.12, -0.7], { seg: 6 })
+      pb.box(0.1, 0.1, 0.1, 'white', [x, SHAFT_Y + R * 0.8 + 0.3, -0.7])
+    }
+    pb.box(0.6, 0.34, 0.02, 'silver', [4, SHAFT_Y + 0.55, R * 0.88 + 0.02])
   })
   part('lower', 'Lower casing', 'Diaphragms and return channels', [0, 0, 0], [mid, SHAFT_Y - 0.7, R + 0.2], (pb) => halfShell(pb, false))
   part(
@@ -840,6 +978,11 @@ export function compressorTrain(driver: 'motor' | 'turbine'): { base: THREE.Grou
     pb.torus(0.3, 0.06, 'bronze', [x - 0.26, SHAFT_Y, 0], { axis: 'x', seg: 18, tubeSeg: 6 })
     pb.torus(0.3, 0.06, 'bronze', [x + 0.26, SHAFT_Y, 0], { axis: 'x', seg: 18, tubeSeg: 6 })
     pb.box(0.52, 0.1, 1.0, 'dark', [x, SHAFT_Y, 0])
+    // Proximity probes at 45° either side of top
+    for (const s of [-1, 1]) {
+      pb.rod([x, SHAFT_Y + 0.3, s * 0.3], [x, SHAFT_Y + 0.5, s * 0.5], 0.028, 'silver', 6)
+      pb.rod([x, SHAFT_Y + 0.5, s * 0.5], [x, SHAFT_Y + 0.56, s * 0.56], 0.045, 'steel', 6)
+    }
   }
   part('bearingDE', 'Journal bearing', 'Drive end', [-1.3, 1.1, 0], [1.4, SHAFT_Y + 0.5, 0], bearing(1.4))
   part('bearingNDE', 'Journal bearing', 'Non-drive end', [1.3, 1.1, 0], [6.6, SHAFT_Y + 0.5, 0], bearing(6.6))

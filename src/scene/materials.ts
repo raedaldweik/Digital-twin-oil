@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { ViewMode } from '../sim/types'
+import { detailTexture } from './detail'
 
 /**
  * Shared material palette. Equipment "body" materials are swapped for a
@@ -25,139 +26,213 @@ interface Spec {
   emissive?: string
 }
 
-export type Weather = 'paint' | 'clad' | 'concrete' | 'road' | 'sand'
+export type Weather = 'paint' | 'clad' | 'panel' | 'roof' | 'concrete' | 'road' | 'sand' | 'grating'
 
 /**
  * Surface wear. Flat colours read as a model; a real plant is sun-bleached,
- * rain-streaked and dusty near the ground. The wear is computed in the shader
- * from position, so it costs no textures and never repeats, and it fades out
- * in the diagram views where colour carries data.
+ * rain-streaked, dented and dusty. The wear is computed in the shader from
+ * position and from one shared detail texture, so nothing is downloaded and
+ * nothing repeats visibly, and it fades out in the diagram views where colour
+ * carries data.
  */
 export const SURFACE = {
   /** 1 in the physical view, 0 in the diagram views. */
   uWeather: { value: 1 },
-  uDust: { value: new THREE.Color('#cdb389') },
+  uDust: { value: new THREE.Color('#c8b592') },
+  uDetail: { value: detailTexture() as THREE.Texture },
 }
 
 const WX_VERTEX_PARS = /* glsl */ `
   varying vec3 vWxPos;
   varying float vWxY;
+  varying vec3 vWxNrm;
+  varying vec2 vWxUv;
 `
 
-// Noise is sampled in object space so that wear stays fixed to parts that move or spin.
+// Patterns are laid out in object space so that wear stays fixed to parts that move or spin.
 const WX_VERTEX = /* glsl */ `
   vWxY = (modelMatrix * vec4(transformed, 1.0)).y;
   vWxPos = transformed + vec3(modelMatrix[3].x, 0.0, modelMatrix[3].z) * 0.73;
+  vWxNrm = objectNormal;
+  vWxUv = uv;
 `
 
 const WX_COMMON = /* glsl */ `
   varying vec3 vWxPos;
   varying float vWxY;
+  varying vec3 vWxNrm;
+  varying vec2 vWxUv;
   uniform float uWeather;
   uniform vec3 uDust;
-  float wxHash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  uniform sampler2D uDetail;
+  float wxHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
   }
-  float wxNoise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(wxHash(i), wxHash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(wxHash(i + vec3(0.0, 1.0, 0.0)), wxHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-      mix(mix(wxHash(i + vec3(0.0, 0.0, 1.0)), wxHash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(wxHash(i + vec3(0.0, 1.0, 1.0)), wxHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-      f.z);
+  // The detail texture projected along each axis and blended by which way the surface faces.
+  vec3 wxWeights() {
+    vec3 w = vWxNrm * vWxNrm;
+    w = w * w + 1e-6;
+    return w / (w.x + w.y + w.z);
   }
-  // Detail finer than a pixel is dropped rather than left to shimmer.
-  float wxFade(float freq, float px) {
-    return clamp(1.0 - px * freq * 0.8, 0.0, 1.0);
+  vec4 wxTri(vec3 p, vec3 w) {
+    return texture2D(uDetail, p.zy) * w.x + texture2D(uDetail, p.xz) * w.y + texture2D(uDetail, p.xy) * w.z;
+  }
+  // Tilt the shading normal by the slope of a height field given in metres.
+  vec3 wxBump(vec3 n, float h, float facing) {
+    vec3 p = -vViewPosition;
+    vec3 dpdx = dFdx(p);
+    vec3 dpdy = dFdy(p);
+    vec3 r1 = cross(dpdy, n);
+    vec3 r2 = cross(n, dpdx);
+    float det = dot(dpdx, r1) * facing;
+    vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+    // A surface seen exactly edge-on has no slope to work with; one bad pixel there would bloom across the frame.
+    vec3 v = abs(det) * n - grad;
+    float len = dot(v, v);
+    return len > 0.0 && len < 1e30 ? v * inversesqrt(len) : n;
   }
 `
 
-// Painted and bare metal: rain streaks down the sides, blotchy fading, dust low down and on top.
+// Painted and bare metal: rain streaks, blotchy fading, rust blooms, dust low down and on top, a slightly uneven skin.
 const WX_PAINT = /* glsl */ `
   vec3 wxN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
-  float wxPx = length(fwidth(vWxPos));
+  vec3 wxW = wxWeights();
+  vec4 wxM = wxTri(vWxPos * 0.14, wxW);
+  vec4 wxF = wxTri(vWxPos * 0.9, wxW);
   float wxSide = 1.0 - abs(wxN.y);
-  float wxA = wxNoise(vWxPos * 0.45);
-  float wxB = (wxNoise(vWxPos * 2.1 + 7.3) - 0.5) * wxFade(2.1, wxPx);
-  float wxStreak = wxNoise(vec3(vWxPos.x * 2.6, vWxPos.y * 0.22, vWxPos.z * 2.6) + 3.1);
-  float wxGrime = clamp(smoothstep(0.5, 0.9, wxStreak) * wxSide * 0.65 * wxFade(2.6, wxPx) + (wxA - 0.42) * 0.6, 0.0, 1.0);
-  float wxDust = clamp(smoothstep(2.8, 0.1, vWxY) * 0.5 + max(wxN.y, 0.0) * 0.26 + wxB * 0.2, 0.0, 1.0) * uWeather;
-  diffuseColor.rgb *= 1.0 - uWeather * (0.17 * wxGrime + 0.07 * wxB);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uDust * (0.5 + 0.5 * dot(diffuseColor.rgb, vec3(0.3333))), wxDust * 0.5);
-  roughnessFactor = clamp(roughnessFactor + uWeather * (wxGrime * 0.2 + wxB * 0.22) + wxDust * 0.3, 0.04, 1.0);
-  metalnessFactor *= 1.0 - wxDust * 0.55;
+  float wxGrime = clamp(smoothstep(0.55, 0.88, wxM.b) * wxSide * 0.6 + (wxM.g - 0.45) * 0.6, 0.0, 1.0);
+  float wxLow = smoothstep(1.8, 0.0, vWxY);
+  float wxDust = clamp(wxLow * 0.45 + max(wxN.y, 0.0) * 0.28 + (wxF.g - 0.5) * 0.25, 0.0, 1.0) * uWeather;
+  // Rust comes as clusters of small chips, mostly where rain runs and near the ground, never as whole panels.
+  float wxRust = smoothstep(0.6, 0.78, wxF.g) * smoothstep(0.66, 0.9, wxM.g * 0.55 + wxM.b * 0.45 + wxLow * 0.2) * wxSide * uWeather;
+  // Dark paint hides rust until it is far gone.
+  wxRust *= 0.3 + 0.7 * smoothstep(0.04, 0.3, dot(diffuseColor.rgb, vec3(0.3333)));
+  diffuseColor.rgb *= 1.0 - uWeather * (0.2 * wxGrime + 0.1 * (wxF.g - 0.5) + 0.05 * (wxF.r - 0.5));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.27, 0.15, 0.085) * (0.7 + 0.6 * wxF.r), wxRust * 0.42);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uDust * (0.5 + 0.5 * dot(diffuseColor.rgb, vec3(0.3333))), wxDust * 0.45);
+  roughnessFactor = clamp(roughnessFactor + uWeather * (wxGrime * 0.2 + (wxF.g - 0.5) * 0.3 + (wxF.r - 0.5) * 0.12) + wxDust * 0.3 + wxRust * 0.35, 0.04, 1.0);
+  metalnessFactor *= 1.0 - wxDust * 0.55 - wxRust * 0.6;
+  float wxH = (wxF.g * 0.0028 + wxF.r * 0.0008 + wxM.g * 0.03 - wxRust * 0.0015) * uWeather;
 `
 
-// Insulation cladding: the same wear, plus sheet joints and sheet-to-sheet variation.
+// Sheet-metal cladding: courses of sheets with lapped joints. No sheet is quite flat, so each one reflects a little differently.
 const WX_CLAD = /* glsl */ `
-  float wxBandY = vWxY / 1.22;
-  float wxBandW = fwidth(wxBandY);
-  float wxTone = (wxHash(vec3(floor(wxBandY), 1.7, 4.2)) - 0.5) * wxSide * clamp(1.0 - wxBandW * 1.5, 0.0, 1.0);
-  float wxSeam = (1.0 - smoothstep(0.0, max(wxBandW * 1.5, 0.014), abs(fract(wxBandY + 0.5) - 0.5))) * clamp(1.0 - wxBandW * 3.0, 0.0, 1.0) * wxSide;
-  diffuseColor.rgb *= 1.0 + uWeather * (wxTone * 0.09 - wxSeam * 0.3);
-  roughnessFactor = clamp(roughnessFactor + uWeather * (wxTone * 0.12 + wxSeam * 0.25), 0.04, 1.0);
+  vec2 wxS = vWxUv / vec2(1.25, 1.0);
+  vec2 wxSw = fwidth(wxS);
+  wxS.x += wxHash(vec2(floor(wxS.y), 7.0));
+  vec2 wxCell = floor(wxS);
+  vec2 wxFr = fract(wxS);
+  float wxId = wxHash(wxCell + 0.5);
+  float wxFar = clamp(1.0 - max(wxSw.x, wxSw.y) * 3.0, 0.0, 1.0);
+  vec2 wxEdge = min(wxFr, 1.0 - wxFr) * vec2(1.25, 1.0);
+  vec2 wxEw = max(wxSw * vec2(1.25, 1.0) * 1.2, vec2(0.012));
+  float wxSeam = max(1.0 - smoothstep(0.0, wxEw.x, wxEdge.x), 1.0 - smoothstep(0.0, wxEw.y, wxEdge.y)) * wxFar;
+  vec2 wxDome = 1.0 - (wxFr * 2.0 - 1.0) * (wxFr * 2.0 - 1.0);
+  wxH += ((wxId - 0.5) * 0.02 * wxDome.x * wxDome.y - wxSeam * 0.004) * wxFar * uWeather;
+  diffuseColor.rgb *= 1.0 + uWeather * ((wxHash(wxCell + 19.5) - 0.5) * 0.07 * wxFar - wxSeam * 0.3);
+  roughnessFactor = clamp(roughnessFactor + uWeather * ((wxId - 0.5) * 0.14 * wxFar + wxSeam * 0.3), 0.04, 1.0);
 `
 
-// Concrete: mottling, stains, expansion joints on slabs, sand settling on top.
+// Wall panels: a joint every 1.2 m.
+const WX_PANEL = /* glsl */ `
+  float wxPj = vWxUv.x / 1.2;
+  float wxPw = fwidth(wxPj);
+  float wxPs = (1.0 - smoothstep(0.0, max(wxPw * 1.5, 0.012), abs(fract(wxPj + 0.5) - 0.5))) * clamp(1.0 - wxPw * 4.0, 0.0, 1.0) * wxSide;
+  diffuseColor.rgb *= 1.0 - uWeather * wxPs * 0.32;
+  wxH -= wxPs * 0.006 * uWeather;
+`
+
+// Standing-seam roof sheet.
+const WX_ROOF = /* glsl */ `
+  float wxRj = vWxUv.x / 0.45;
+  float wxRw = fwidth(wxRj);
+  float wxRs = (1.0 - smoothstep(0.0, max(wxRw * 1.5, 0.05), abs(fract(wxRj + 0.5) - 0.5))) * clamp(1.0 - wxRw * 3.0, 0.0, 1.0);
+  diffuseColor.rgb *= 1.0 + uWeather * wxRs * 0.14;
+  wxH += wxRs * 0.02 * uWeather;
+`
+
+const WX_BUMP = /* glsl */ `
+  normal = wxBump(normal, wxH, faceDirection);
+`
+
+// Concrete: mottling, pores, stains, hairline cracks, expansion joints on slabs, sand settling on top.
 const WX_CONCRETE = /* glsl */ `
   vec3 wxN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
-  float wxPx = length(fwidth(vWxPos));
+  vec3 wxW = wxWeights();
+  vec4 wxM = wxTri(vWxPos * 0.09, wxW);
+  vec4 wxF = wxTri(vWxPos * 0.7, wxW);
   float wxUp = smoothstep(0.6, 0.9, wxN.y);
-  float wxA = wxNoise(vWxPos * 0.23);
-  float wxB = (wxNoise(vWxPos * 1.7 + 11.0) - 0.5) * wxFade(1.7, wxPx);
-  float wxC = (wxNoise(vWxPos * 9.0) - 0.5) * wxFade(9.0, wxPx);
   vec2 wxG = vWxPos.xz / 6.0;
   vec2 wxGw = fwidth(wxG);
   vec2 wxGd = abs(fract(wxG + 0.5) - 0.5);
-  vec2 wxJ = (1.0 - smoothstep(vec2(0.0), max(wxGw * 1.5, vec2(0.005)), wxGd)) * clamp(1.0 - wxGw * 5.0, 0.0, 1.0);
+  vec2 wxJ = (1.0 - smoothstep(vec2(0.0), max(wxGw * 1.5, vec2(0.004)), wxGd)) * clamp(1.0 - wxGw * 5.0, 0.0, 1.0);
   float wxJoint = max(wxJ.x, wxJ.y) * wxUp;
-  float wxStain = smoothstep(0.6, 0.86, wxA);
-  float wxRun = smoothstep(0.5, 0.9, wxNoise(vec3(vWxPos.x * 2.2, vWxPos.y * 0.3, vWxPos.z * 2.2))) * (1.0 - wxUp);
-  diffuseColor.rgb *= 1.0 - uWeather * (0.14 * wxB + 0.1 * wxC + 0.15 * wxStain * wxUp + 0.4 * wxJoint + 0.14 * wxRun);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uDust, uWeather * wxUp * (0.1 + 0.26 * wxA));
+  float wxStain = smoothstep(0.55, 0.82, wxM.g);
+  float wxRun = smoothstep(0.5, 0.85, wxM.b) * (1.0 - wxUp);
+  float wxPore = (1.0 - smoothstep(0.0, 0.1, wxF.a)) * smoothstep(0.35, 0.7, wxM.r);
+  float wxCrack = (1.0 - smoothstep(0.0, 0.016, abs(wxM.g - 0.47))) * smoothstep(0.6, 0.8, wxM.b);
+  diffuseColor.rgb *= 1.0 - uWeather * (0.22 * (wxF.g - 0.5) + 0.08 * (wxF.r - 0.5) + 0.16 * wxStain * wxUp + 0.42 * wxJoint + 0.18 * wxRun + 0.3 * wxCrack + 0.14 * wxPore);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uDust, uWeather * wxUp * (0.08 + 0.24 * wxM.g));
+  float wxH = (wxF.g * 0.005 + wxF.r * 0.0015 - wxPore * 0.003 - wxJoint * 0.012 - wxCrack * 0.004) * uWeather;
+  normal = wxBump(normal, wxH, faceDirection);
 `
 
-// Asphalt and road paint: aggregate grain, patching, sand drifting across.
+// Asphalt and road paint: aggregate, worn wheel paths, hairline cracks, a little sand blown across in long wisps.
 const WX_ROAD = /* glsl */ `
-  float wxPx = length(fwidth(vWxPos));
-  float wxA = wxNoise(vWxPos * 0.3);
-  float wxB = wxNoise(vWxPos * 2.2 + 4.0);
-  float wxC = (wxNoise(vWxPos * 14.0) - 0.5) * wxFade(14.0, wxPx);
-  diffuseColor.rgb *= 1.0 + uWeather * (0.3 * wxC + 0.16 * (wxA - 0.5));
-  float wxDrift = smoothstep(0.5, 0.78, wxNoise(vWxPos * 0.17 + 5.0) * 0.7 + wxB * 0.3);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uDust, uWeather * (0.08 + wxDrift * 0.5));
+  vec2 wxP = vWxPos.xz;
+  vec4 wxM = texture2D(uDetail, wxP * 0.045);
+  vec4 wxF = texture2D(uDetail, wxP * 0.55);
+  float wxWisp = texture2D(uDetail, vec2(dot(wxP, vec2(-0.51, 0.86)), dot(wxP, vec2(0.86, 0.51))) * 0.021).b;
+  float wxCrack = (1.0 - smoothstep(0.0, 0.012, abs(wxM.g - 0.5))) * smoothstep(0.6, 0.85, wxM.b);
+  diffuseColor.rgb *= 1.0 + uWeather * (0.34 * (wxF.a - 0.45) + 0.16 * (wxF.r - 0.5) + 0.14 * (wxM.g - 0.5) - 0.45 * wxCrack);
+  float wxDrift = 0.06 + 0.07 * smoothstep(0.45, 0.95, wxWisp) + 0.1 * (wxM.g - 0.5) + 0.05 * (wxF.g - 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uDust, uWeather * clamp(wxDrift, 0.0, 1.0));
+  float wxH = (wxF.a * 0.005 + wxF.r * 0.0015 - wxCrack * 0.005) * uWeather;
+  normal = wxBump(normal, wxH, 1.0);
 `
 
-// Sand: broad tonal drifts and wind ripples that catch a low sun. Compacted inside the fence.
+// The ground: wind-rippled sand outside the fence, compacted stony fill inside it.
 const WX_SAND = /* glsl */ `
   vec2 wxP = vWxPos.xz;
   vec2 wxDir = vec2(0.86, 0.51);
-  // Drifts are drawn out along the wind, so tone varies in streaks rather than blobs.
-  vec2 wxQ = vec2(dot(wxP, wxDir) * 0.45, dot(wxP, vec2(-wxDir.y, wxDir.x)) * 1.5);
-  float wxA = wxNoise(vec3(wxQ * 0.02, 1.3));
-  float wxB = wxNoise(vec3(wxQ * 0.1, 4.7));
-  float wxC = wxNoise(vec3(wxP * 0.9, 9.1));
-  float wxPx = length(fwidth(wxP));
-  diffuseColor.rgb *= 1.0 + uWeather * ((wxA - 0.5) * 0.17 + (wxB - 0.5) * 0.085 + (wxC - 0.5) * 0.07 * wxFade(0.9, wxPx));
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.985, 0.9), uWeather * smoothstep(0.35, 0.8, wxB));
-  float wxSite = 1.0 - smoothstep(0.0, 45.0, max(abs(wxP.x + 6.0) - 142.0, abs(wxP.y - 2.0) - 100.0));
-  float wxWarp = (wxB - 0.5) * 9.0 + (wxC - 0.5) * 2.4;
-  float wxPh1 = dot(wxP, wxDir) * 9.5 + wxWarp;
-  float wxPh2 = dot(wxP, wxDir) * 1.2 + wxWarp * 0.6 + wxA * 6.0;
-  float wxSlope = cos(wxPh1) * 0.3 * clamp(1.0 - fwidth(wxPh1) * 0.55, 0.0, 1.0) + cos(wxPh2) * 0.05 * clamp(1.0 - fwidth(wxPh2) * 0.55, 0.0, 1.0);
-  wxSlope *= mix(1.0, 0.25, wxSite) * uWeather;
-  normal = normalize(normal - mat3(viewMatrix) * vec3(wxDir.x, 0.0, wxDir.y) * wxSlope);
+  vec4 wxL = texture2D(uDetail, wxP * 0.0031);
+  vec4 wxM = texture2D(uDetail, wxP * 0.043);
+  vec4 wxF = texture2D(uDetail, wxP * 0.61);
+  float wxSite = 1.0 - smoothstep(0.0, 30.0, max(abs(wxP.x + 6.0) - 142.0, abs(wxP.y - 2.0) - 100.0));
+  diffuseColor.rgb *= 1.0 + uWeather * ((wxL.g - 0.5) * 0.22 + (wxM.g - 0.5) * 0.12 + (wxF.g - 0.5) * 0.12 + (wxF.r - 0.5) * 0.1);
+  // Graded fill is greyer than the dunes, and darker where traffic and spills have worked into it.
+  vec3 wxFill = vec3(dot(diffuseColor.rgb, vec3(0.3333))) * vec3(1.0, 0.985, 0.95) * 0.86;
+  diffuseColor.rgb = mix(diffuseColor.rgb, wxFill, wxSite * 0.6 * uWeather);
+  diffuseColor.rgb *= 1.0 - uWeather * wxSite * 0.18 * smoothstep(0.42, 0.75, wxM.g * 0.55 + wxL.r * 0.45);
+  float wxStone = 1.0 - smoothstep(0.03, 0.16, wxF.a);
+  diffuseColor.rgb *= 1.0 - uWeather * wxStone * mix(0.1, 0.42, wxSite);
+  float wxPh = dot(wxP, wxDir) * 7.0 + (wxM.g - 0.5) * 16.0 + (wxF.g - 0.5) * 3.0;
+  float wxRip = cos(wxPh) * clamp(1.0 - fwidth(wxPh) * 0.5, 0.0, 1.0) * (1.0 - wxSite);
+  float wxH = (wxF.g * 0.03 + wxF.r * 0.006 - wxStone * 0.012 * wxSite + wxRip * 0.012 + (wxM.g * 0.3 + wxL.g * 1.8) * (1.0 - wxSite)) * uWeather;
+  normal = wxBump(normal, wxH, 1.0);
+`
+
+// Open bar grating: bearing bars with cross rods, dark where you see through it.
+const WX_GRATING = /* glsl */ `
+  vec2 wxS = vWxUv / vec2(0.1, 0.036);
+  vec2 wxSw = fwidth(wxS);
+  vec2 wxFr = abs(fract(wxS) - 0.5);
+  float wxSlot = (1.0 - smoothstep(0.34 - wxSw.x, 0.34 + wxSw.x, wxFr.x)) * (1.0 - smoothstep(0.3 - wxSw.y, 0.3 + wxSw.y, wxFr.y));
+  wxSlot = mix(wxSlot, 0.41, clamp(max(wxSw.x, wxSw.y) * 1.6, 0.0, 1.0)) * uWeather;
+  diffuseColor.rgb *= 1.0 - wxSlot * 0.88;
+  roughnessFactor = min(1.0, roughnessFactor + wxSlot * 0.3);
+  metalnessFactor *= 1.0 - wxSlot;
 `
 
 const WX_BODY: Record<Weather, string> = {
-  paint: WX_PAINT,
-  clad: WX_PAINT + WX_CLAD,
+  paint: WX_PAINT + WX_BUMP,
+  clad: WX_PAINT + WX_CLAD + WX_BUMP,
+  panel: WX_PAINT + WX_PANEL + WX_BUMP,
+  roof: WX_PAINT + WX_ROOF + WX_BUMP,
   concrete: WX_CONCRETE,
   road: WX_ROAD,
   sand: WX_SAND,
+  grating: WX_GRATING,
 }
 
 /** Add procedural wear to a standard material. Clones need it applied again: three does not copy shader hooks. */
@@ -178,8 +253,8 @@ const SPECS = {
   // Equipment bodies
   white: { color: '#eceeea', roughness: 0.42, metalness: 0.15, body: true, envMapIntensity: 0.55, weather: 'paint' },
   cladding: { color: '#c6ccd1', roughness: 0.3, metalness: 0.85, body: true, envMapIntensity: 1.0, weather: 'clad' },
-  silver: { color: '#d9dde0', roughness: 0.24, metalness: 0.95, body: true, envMapIntensity: 1.0, weather: 'paint' },
-  dark: { color: '#3a4047', roughness: 0.5, metalness: 0.55, body: true, envMapIntensity: 0.7, weather: 'paint' },
+  silver: { color: '#d9dde0', roughness: 0.24, metalness: 0.95, body: true, envMapIntensity: 1.0, weather: 'clad' },
+  dark: { color: '#59626c', roughness: 0.55, metalness: 0.3, body: true, envMapIntensity: 0.7, weather: 'paint' },
   blue: { color: '#2c6a8f', roughness: 0.38, metalness: 0.35, body: true, envMapIntensity: 0.75, weather: 'paint' },
   casing: { color: '#2c6a8f', roughness: 0.38, metalness: 0.35, body: true, side: THREE.DoubleSide, envMapIntensity: 0.75, weather: 'paint' },
   red: { color: '#c63a2f', roughness: 0.45, metalness: 0.25, body: true, envMapIntensity: 0.6, weather: 'paint' },
@@ -187,20 +262,20 @@ const SPECS = {
   // Structure on and around equipment
   steel: { color: clay('#8b929a', '#cfc9bd', '#2b3038', '#1f222b'), roughness: 0.55, metalness: 0.55, envMapIntensity: 0.55, weather: 'paint' },
   yellow: { color: clay('#f0b50c', '#d3ccbd', '#3a3f48', '#272a34'), roughness: 0.5, metalness: 0.2, envMapIntensity: 0.4, weather: 'paint' },
-  grating: { color: clay('#737a81', '#c6c0b4', '#242930', '#1a1d25'), roughness: 0.7, metalness: 0.5, envMapIntensity: 0.4 },
-  concrete: { color: clay('#cfc8ba', '#e0dbd0', '#1d2127', '#15171d'), roughness: 0.95, metalness: 0, envMapIntensity: 0.22, weather: 'concrete' },
+  grating: { color: clay('#8d949a', '#c6c0b4', '#242930', '#1a1d25'), roughness: 0.6, metalness: 0.6, envMapIntensity: 0.5, weather: 'grating' },
+  concrete: { color: clay('#c9c5bc', '#e0dbd0', '#1d2127', '#15171d'), roughness: 0.95, metalness: 0, envMapIntensity: 0.22, weather: 'concrete' },
   // Site
-  ground: { color: clay('#dccaa8', '#e6dfd1', '#12161b', '#0c0d12'), roughness: 1, metalness: 0, envMapIntensity: 0.1, weather: 'sand' },
-  pad: { color: clay('#d3c3a6', '#e1dace', '#161a20', '#101116'), roughness: 1, metalness: 0, envMapIntensity: 0.1, weather: 'concrete' },
-  road: { color: clay('#6f6a64', '#cfc9be', '#0f1216', '#0a0b0f'), roughness: 0.95, metalness: 0, envMapIntensity: 0.14, weather: 'road' },
+  ground: { color: clay('#bfb49c', '#e6dfd1', '#12161b', '#0c0d12'), roughness: 1, metalness: 0, envMapIntensity: 0.1, weather: 'sand' },
+  pad: { color: clay('#cfc8b9', '#e1dace', '#161a20', '#101116'), roughness: 1, metalness: 0, envMapIntensity: 0.1, weather: 'concrete' },
+  road: { color: clay('#56534f', '#cfc9be', '#0f1216', '#0a0b0f'), roughness: 0.95, metalness: 0, envMapIntensity: 0.14, weather: 'road' },
   marking: { color: clay('#e9e2d0', '#e9e4da', '#232830', '#191c24'), roughness: 0.9, metalness: 0, envMapIntensity: 0.2, weather: 'road' },
   sWhite: { color: clay('#e9e9e3', '#e4dfd5', '#272c34', '#1c1f27'), roughness: 0.45, metalness: 0.15, envMapIntensity: 0.5, weather: 'paint' },
-  sSilver: { color: clay('#c3c9ce', '#d6d1c6', '#2a2f37', '#1e2129'), roughness: 0.3, metalness: 0.85, envMapIntensity: 1.0, weather: 'paint' },
+  sSilver: { color: clay('#c3c9ce', '#d6d1c6', '#2a2f37', '#1e2129'), roughness: 0.3, metalness: 0.85, envMapIntensity: 1.0, weather: 'clad' },
   sDark: { color: clay('#454b52', '#bdb7ab', '#1c2026', '#15171d'), roughness: 0.55, metalness: 0.4, envMapIntensity: 0.5, weather: 'paint' },
   sRed: { color: clay('#c2392f', '#cdc6b9', '#2e2a2e', '#221f25'), roughness: 0.5, metalness: 0.2, envMapIntensity: 0.4, weather: 'paint' },
   sGreen: { color: clay('#5f8f72', '#cbc6b9', '#252b30', '#1b1f26'), roughness: 0.5, metalness: 0.2, envMapIntensity: 0.4, weather: 'paint' },
-  bldg: { color: clay('#ece6d8', '#e9e4da', '#20252c', '#181a21'), roughness: 0.8, metalness: 0, envMapIntensity: 0.28, weather: 'paint' },
-  roof: { color: clay('#b9bec2', '#d9d4c9', '#1b1f25', '#14161c'), roughness: 0.55, metalness: 0.5, envMapIntensity: 0.6, weather: 'paint' },
+  bldg: { color: clay('#ece6d8', '#e9e4da', '#20252c', '#181a21'), roughness: 0.8, metalness: 0, envMapIntensity: 0.28, weather: 'panel' },
+  roof: { color: clay('#b9bec2', '#d9d4c9', '#1b1f25', '#14161c'), roughness: 0.55, metalness: 0.5, envMapIntensity: 0.6, weather: 'roof' },
   glass: { color: clay('#27323b', '#b9b4a9', '#3d4854', '#262b36'), roughness: 0.12, metalness: 0.9, envMapIntensity: 1.0 },
   rubber: { color: clay('#22252a', '#b3ada1', '#0d0f12', '#0a0b0e'), roughness: 0.9, metalness: 0, envMapIntensity: 0.2 },
   // Things that light up after dark
@@ -300,55 +375,4 @@ export function makeThermalMaterial() {
   }
   mat.customProgramCacheKey = () => 'thermal-gradient'
   return { mat, uniforms }
-}
-
-/** A subtle procedural sand texture: fine grain over soft, irregular wind streaks. */
-export function makeSandTexture(): THREE.CanvasTexture {
-  const size = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  const img = ctx.createImageData(size, size)
-  let seed = 7
-  const rnd = () => {
-    seed = (seed * 16807) % 2147483647
-    return seed / 2147483647
-  }
-  // Tileable low-frequency noise, used to bend the streaks so they do not read as stripes.
-  const cells = 8
-  const lattice = Array.from({ length: cells * cells }, rnd)
-  const smooth = (t: number) => t * t * (3 - 2 * t)
-  const warp = (u: number, v: number) => {
-    const x = u * cells
-    const y = v * cells
-    const xi = Math.floor(x)
-    const yi = Math.floor(y)
-    const fx = smooth(x - xi)
-    const fy = smooth(y - yi)
-    const at = (i: number, j: number) => lattice[(((j % cells) + cells) % cells) * cells + (((i % cells) + cells) % cells)]
-    return (at(xi, yi) * (1 - fx) + at(xi + 1, yi) * fx) * (1 - fy) + (at(xi, yi + 1) * (1 - fx) + at(xi + 1, yi + 1) * fx) * fy
-  }
-  const TAU = Math.PI * 2
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size
-      const v = y / size
-      const w = warp(u, v)
-      const streak = Math.sin(v * TAU * 7 + w * 5.5 + Math.sin(u * TAU * 2) * 0.9) * 2.1 + Math.sin((v * 3 + u) * TAU + w * 4) * 1.3
-      const blotch = (w - 0.5) * 7
-      const grain = (rnd() - 0.5) * 15
-      const value = 238 + streak + blotch + grain
-      const i = (y * size + x) * 4
-      img.data[i] = value
-      img.data[i + 1] = value
-      img.data[i + 2] = value
-      img.data[i + 3] = 255
-    }
-  }
-  ctx.putImageData(img, 0, 0)
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
 }
