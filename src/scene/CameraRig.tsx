@@ -40,7 +40,7 @@ export function CameraRig() {
   const right = wide && panelOpen ? PANEL : 0
   const freeAspect = Math.max(0.35, (size.width - left - right) / size.height)
   // On a narrow screen the bars stack at the top and the inspector is a bottom sheet.
-  const top = wide ? 0 : 184
+  const top = wide ? 0 : 176
   const bottom = wide ? 0 : panelOpen ? size.height * 0.55 : 76
   const freeV = Math.max(0.15, (size.height - top - bottom) / size.height)
   const fitV = wide ? 0.62 : 0.85 * freeV

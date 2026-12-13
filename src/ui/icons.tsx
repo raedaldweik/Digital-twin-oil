@@ -193,13 +193,3 @@ export function StatusPill({ status }: { status: Status }) {
     </span>
   )
 }
-
-export function BrandMark({ size = 30 }: P) {
-  return (
-    <svg className="brand-mark" width={size} height={size} viewBox="0 0 30 30" aria-hidden="true">
-      <rect width="30" height="30" rx="8.5" fill="var(--accent)" />
-      <path d="M6 20.5c3-3.6 5.6-3.6 8.2-1.4 2.4 2 4.6 2.2 7.6-1.1M6 14.8c2.6-2.8 5-2.9 7.3-1.1 2.3 1.8 4.6 1.9 7-.4" fill="none" stroke="var(--accent-ink)" strokeWidth="1.9" strokeLinecap="round" />
-      <circle cx="21.4" cy="8.6" r="2.3" fill="var(--accent-ink)" />
-    </svg>
-  )
-}

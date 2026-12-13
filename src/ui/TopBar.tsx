@@ -3,7 +3,7 @@ import { PLANT } from '../sim/plant'
 import type { ViewMode } from '../sim/types'
 import { useApp, useTick } from '../state/store'
 import { compact, plantTime } from './format'
-import { BrandMark, IconPause, IconPlay, ToneIcon, type Tone } from './icons'
+import { IconPause, IconPlay, ToneIcon, type Tone } from './icons'
 
 export const MODES: { id: ViewMode; label: string; hint: string }[] = [
   { id: 'physical', label: 'Physical', hint: 'The facility as built' },
@@ -43,14 +43,7 @@ export function TopBar() {
   return (
     <header className="topbar">
       <div className="glass brand">
-        <BrandMark />
-        <div>
-          <div className="brand-title">{PLANT.name}</div>
-          <div className="brand-note">
-            <i />
-            Simulated facility · synthetic telemetry
-          </div>
-        </div>
+        <div className="brand-title">{PLANT.name}</div>
       </div>
 
       <div className="topbar-mid">

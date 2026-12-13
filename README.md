@@ -17,7 +17,7 @@ and trigger incidents to watch them develop and be diagnosed.
 
 > **Sahra-1 is a fictional facility.** Every reading in the app is synthetic,
 > produced by a simplified process simulation that runs in the browser. It is not
-> an operational twin of any real plant, and the app says so on screen at all times.
+> an operational twin of any real plant.
 
 ## What is in it
 
