@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Builder, pipePieces, type V3 } from './builder'
 import { STREAMS } from '../sim/streams'
+import { dressSite } from './dressing'
 
 /**
  * Everything on site that is not a monitored asset: pads, roads, the central
@@ -95,10 +96,8 @@ function pipeRack(b: Builder) {
   util(l1, -0.35, 0.2, 'sWhite')
   util(l1, 0.5, 0.34, 'sWhite')
   util(l1, 1.45, 0.16, 'sGreen')
-  util(l2, -1.25, 0.26, 'sSilver')
   util(l2, -0.3, 0.38, 'sWhite')
   util(l2, 0.7, 0.2, 'sWhite')
-  util(l2, 1.5, 0.3, 'sSilver')
   util(l2, 2.35, 0.22, 'sRed')
 }
 
@@ -166,7 +165,10 @@ function building(b: Builder, x: number, z: number, w: number, h: number, d: num
   b.box(w + 0.5, 0.3, d + 0.5, 'roof', [x, h + 0.15, z])
   b.box(w + 0.2, 0.3, d + 0.2, 'sDark', [x, 0.15, z])
   // Parapet flashing, rainwater pipes at the corners, a personnel door in the end wall
-  b.box(w + 0.6, 0.08, d + 0.6, 'sDark', [x, h + 0.34, z])
+  for (const s of [-1, 1]) {
+    b.box(w + 0.7, 0.12, 0.22, 'sDark', [x, h + 0.32, z + s * (d / 2 + 0.24)])
+    b.box(0.22, 0.12, d + 0.7, 'sDark', [x + s * (w / 2 + 0.24), h + 0.32, z])
+  }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl(0.06, h - 0.3, 'sSilver', [x + sx * (w / 2 - 0.25), h / 2 + 0.15, z + sz * (d / 2 + 0.08)], { seg: 8 })
   b.box(0.1, 2.15, 1.05, 'sDark', [x + w / 2 + 0.02, 1.38, z + d / 4])
   b.box(0.5, 0.06, 1.5, 'roof', [x + w / 2 + 0.25, 2.6, z + d / 4])
@@ -352,6 +354,7 @@ export function buildScenery(): THREE.Group {
   fenceAndLights(b)
   vehicles(b)
   siteDetail(b)
+  dressSite(b, RACK)
   const group = b.build()
   group.name = 'scenery'
   return group

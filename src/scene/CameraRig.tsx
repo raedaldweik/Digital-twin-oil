@@ -116,9 +116,10 @@ export function CameraRig() {
     if (!started.current) {
       // Opening shot: start low and wide, then settle into the overview.
       started.current = true
-      const from = orbit(OVERVIEW.target, az + 30 * DEG, 13 * DEG, dist * 1.35)
+      // It opens on the horizon, so the first thing seen is the plant under its sky.
+      const from = orbit(OVERVIEW.target, az + 34 * DEG, 8 * DEG, dist * 1.2)
       void c.setLookAt(from[0], from[1], from[2], OVERVIEW.target[0], OVERVIEW.target[1], OVERVIEW.target[2], false)
-      c.smoothTime = 1.5
+      c.smoothTime = 2.4
       void c.setLookAt(pos[0], pos[1], pos[2], OVERVIEW.target[0], OVERVIEW.target[1], OVERVIEW.target[2], true)
       return
     }

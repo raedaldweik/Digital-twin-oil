@@ -15,6 +15,7 @@ const _eye = new THREE.Vector3()
 const FINISH = /* glsl */ `
   uniform float sharpness;
   uniform float grain;
+  uniform float tone;
   void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
     vec3 c = inputColor.rgb;
     vec3 around = texture2D(inputBuffer, uv + vec2(texelSize.x, 0.0)).rgb + texture2D(inputBuffer, uv - vec2(texelSize.x, 0.0)).rgb
@@ -22,6 +23,8 @@ const FINISH = /* glsl */ `
     // The clamp keeps hard silhouettes from growing halos; only fine texture is lifted.
     c += clamp(c - around * 0.25, -0.07, 0.07) * sharpness;
     float l = clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    // Film stock leans warm in the lights and cool in the shadows.
+    c *= mix(vec3(1.0), mix(vec3(0.985, 0.995, 1.02), vec3(1.025, 1.0, 0.965), smoothstep(0.08, 0.8, l)), tone);
     float n = fract(sin(dot(floor(uv * resolution) + fract(time) * 173.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     c += n * grain * sqrt(l) * (1.0 - 0.5 * l);
     outputColor = vec4(max(c, 0.0), inputColor.a);
@@ -30,12 +33,13 @@ const FINISH = /* glsl */ `
 
 /** The last touch a camera gives a picture: fine detail lifted a little, and a trace of grain so that flat areas are not perfectly clean. */
 class FinishEffect extends Effect {
-  constructor({ sharpness = 0.6, grain = 0.03 }: { sharpness?: number; grain?: number } = {}) {
+  constructor({ sharpness = 0.6, grain = 0.03, tone = 0 }: { sharpness?: number; grain?: number; tone?: number } = {}) {
     super('FinishEffect', FINISH, {
       attributes: EffectAttribute.CONVOLUTION,
       uniforms: new Map([
         ['sharpness', new THREE.Uniform(sharpness)],
         ['grain', new THREE.Uniform(grain)],
+        ['tone', new THREE.Uniform(tone)],
       ]),
     })
   }
@@ -105,6 +109,9 @@ export function Effects({ lite = false }: { lite?: boolean }) {
   // The grade and vignette are for the photographic view; diagrams keep their full tonal range.
   const physical = useApp((s) => s.mode === 'physical')
 
+  // Thin steel (handrails, fence wire, small-bore pipe) needs real multisampling; a sharp screen already has the pixels.
+  const samples = useThree((s) => Math.min(s.gl.capabilities.maxSamples, s.viewport.dpr > 1.6 ? 2 : 4))
+
   // Asset meshes register themselves after their first render.
   const [ready, setReady] = useState(false)
   useEffect(() => setReady(true), [])
@@ -117,7 +124,7 @@ export function Effects({ lite = false }: { lite?: boolean }) {
   const critical = useMemo(() => (ready && criticalKey ? meshesFor(criticalKey.split('|') as AssetId[]) : []), [ready, criticalKey])
 
   return (
-    <EffectComposer autoClear={false} multisampling={0}>
+    <EffectComposer autoClear={false} multisampling={lite ? 0 : samples}>
       <N8AO aoRadius={5.5} distanceFalloff={1} intensity={dark ? 1.4 : 2.3} quality="medium" halfRes color="#1c1408" />
       {!lite && <Focus />}
       <Outline
@@ -161,7 +168,7 @@ export function Effects({ lite = false }: { lite?: boolean }) {
       <BrightnessContrast contrast={physical ? 0.06 : 0} />
       <Vignette offset={0.32} darkness={physical ? (dark ? 0.6 : 0.42) : 0.28} />
       <SMAA />
-      {!lite && <Finish sharpness={physical ? 0.7 : 0.35} grain={physical ? 0.035 : 0} />}
+      {!lite && <Finish sharpness={physical ? 0.7 : 0.35} grain={physical ? 0.035 : 0} tone={physical ? 1 : 0} />}
     </EffectComposer>
   )
 }

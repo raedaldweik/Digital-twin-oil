@@ -5,6 +5,7 @@ import type { Daylight, ViewMode } from '../sim/types'
 import { useApp } from '../state/store'
 import { bakeEnvironments, type EnvKey } from './environment'
 import { blendSiteMaterials, setEnvironment, setEnvironmentStrength, setLampLevel, SURFACE } from './materials'
+import { loadSkies, SKY_BELOW, type SkyKey } from './textures'
 
 /** A lighting set-up: the three times of day of the physical view, and one per diagram view. */
 type LookKey = Daylight | Exclude<ViewMode, 'physical'>
@@ -46,12 +47,12 @@ const DIAGRAM = { elevation: 48.5, exposure: 1, env: 'day' as EnvKey, stars: 0, 
 const LOOKS: Record<LookKey, Look> = {
   day: {
     zenith: '#3f78c2', horizon: '#d3dfe9', sun: '#fff6ea', sunI: 9.5, elevation: 48.5, exposure: 0.62,
-    hemiSky: '#bcd3f2', hemiGround: '#e2c79a', hemiI: 1.5, env: 'day', envI: 0.46, glow: 1, fogNear: 700, fogFar: 2700,
+    hemiSky: '#bcd3f2', hemiGround: '#e2c79a', hemiI: 1.5, env: 'day', envI: 0.46, glow: 1, fogNear: 90, fogFar: 2700,
     stars: 0, cloud: '#ffffff', cloudAmt: 0.6, lamps: 0, windows: 0, floods: 0, flare: 0.07, weather: 1,
   },
   golden: {
     zenith: '#4f6fb0', horizon: '#f6cfa0', sun: '#ffc288', sunI: 11.5, elevation: 17, exposure: 0.88,
-    hemiSky: '#a9bdf0', hemiGround: '#d2a878', hemiI: 1.5, env: 'golden', envI: 0.65, glow: 1.3, fogNear: 420, fogFar: 2400,
+    hemiSky: '#aebbd8', hemiGround: '#d2a878', hemiI: 1.5, env: 'golden', envI: 0.65, glow: 1.3, fogNear: 50, fogFar: 2100,
     stars: 0, cloud: '#ffdcb8', cloudAmt: 0.8, lamps: 1.5, windows: 0.55, floods: 0.1, flare: 0.3, weather: 1,
   },
   night: {
@@ -84,6 +85,7 @@ const TALLEST = 64
 const _focus = new THREE.Vector3()
 const _right = new THREE.Vector3()
 const _up = new THREE.Vector3()
+const _weights = new THREE.Vector3()
 
 function sunDirection(elevation: number) {
   const el = THREE.MathUtils.degToRad(elevation)
@@ -128,6 +130,11 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform float uCloudAmt;
   uniform float uTime;
   uniform float uGain;
+  uniform sampler2D uSkyDay;
+  uniform sampler2D uSkyGolden;
+  uniform sampler2D uSkyNight;
+  uniform vec3 uSkyW;
+  uniform float uSkySpan;
   varying vec3 vDir;
 
   float hash21(vec2 p) {
@@ -167,6 +174,25 @@ const SKY_FRAGMENT = /* glsl */ `
     float c = fbm(cuv * vec2(0.5, 1.5) + vec2(uTime * 0.003, 0.0));
     c = smoothstep(0.5, 0.86, c) * smoothstep(0.03, 0.32, d.y) * uCloudAmt;
     col = mix(col, uCloud + uSun * pow(s, 5.0) * 0.5, c * 0.72);
+
+    // Photographed sky, one per time of day. The drawn sky above stands in until it loads, and for the diagram views.
+    float photo = min(1.0, uSkyW.x + uSkyW.y + uSkyW.z);
+    if (photo > 0.001) {
+      vec2 suv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 1.0 - acos(clamp(d.y, -1.0, 1.0)) / uSkySpan);
+      vec3 pic = vec3(0.0);
+      if (uSkyW.x > 0.001) pic += texture2D(uSkyDay, suv).rgb * 1.5 * uSkyW.x;
+      if (uSkyW.y > 0.001) pic += texture2D(uSkyGolden, suv).rgb * vec3(1.5, 1.4, 1.3) * uSkyW.y;
+      if (uSkyW.z > 0.001) {
+        // A long exposure, brought back down to what the eye sees: dark and cold, with the band of the galaxy and the glow of distant sites. The stars are drawn over it.
+        vec3 nt = texture2D(uSkyNight, suv).rgb;
+        float nl = dot(nt, vec3(0.3333));
+        pic += mix(vec3(nl), nt, 0.4) * (0.1 + 1.1 * nl) * vec3(0.42, 0.56, 0.86) * uSkyW.z;
+      }
+      // Dust haze closes the last few degrees above the horizon, where the far ground fades into the same colour.
+      pic = mix(pic, uHorizon * photo, smoothstep(0.07, -0.01, d.y) * 0.85);
+      col = col * (1.0 - photo) + pic;
+      c *= 1.0 - photo;
+    }
 
     // Stars.
     vec3 g = d * 190.0;
@@ -238,6 +264,11 @@ export function Atmosphere() {
         uCloudAmt: { value: l.cloudAmt },
         uTime: { value: 0 },
         uGain: { value: 1 / l.exposure },
+        uSkyDay: { value: null as THREE.Texture | null },
+        uSkyGolden: { value: null as THREE.Texture | null },
+        uSkyNight: { value: null as THREE.Texture | null },
+        uSkyW: { value: new THREE.Vector3() },
+        uSkySpan: { value: THREE.MathUtils.degToRad(90 + SKY_BELOW) },
       },
     })
   }, [looks])
@@ -262,6 +293,29 @@ export function Atmosphere() {
       environments.dispose()
     }
   }, [scene, fog, environments, state])
+
+  // The sky photographs arrive after the first frame. Each one fades in over the drawn sky and re-lights the reflections.
+  const photos = useMemo(() => ({ day: false, golden: false, night: false }) as Record<SkyKey, boolean>, [])
+  useEffect(() => {
+    let live = true
+    const held: THREE.Texture[] = []
+    const slot: Record<SkyKey, string> = { day: 'uSkyDay', golden: 'uSkyGolden', night: 'uSkyNight' }
+    loadSkies((key, texture) => {
+      if (!live) return texture.dispose()
+      held.push(texture)
+      sky.uniforms[slot[key]].value = texture
+      photos[key] = true
+      environments.setSky(key, texture)
+      if (state.envKey === key) {
+        scene.environment = environments.maps[key]
+        setEnvironment(scene.environment)
+      }
+    })
+    return () => {
+      live = false
+      held.forEach((t) => t.dispose())
+    }
+  }, [sky, environments, photos, scene, state])
 
   useEffect(() => {
     const light = sun.current
@@ -289,6 +343,8 @@ export function Atmosphere() {
     u.uStars.value += (target.stars - u.uStars.value) * a
     u.uCloudAmt.value += (target.cloudAmt - u.uCloudAmt.value) * a
     u.uTime.value = clock.elapsedTime
+    _weights.set(key === 'day' && photos.day ? 1 : 0, key === 'golden' && photos.golden ? 1 : 0, key === 'night' && photos.night ? 1 : 0)
+    u.uSkyW.value.lerp(_weights, a)
     haze.lerp(c.horizon, a)
     fog.near += (target.fogNear - fog.near) * a
     fog.far += (target.fogFar - fog.far) * a

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { Builder, type V3 } from './builder'
 import type { MatKey } from './materials'
 import type { AssetId } from '../sim/types'
+import { dressColumn } from './dressing'
 
 /**
  * Procedural equipment models. Every function fills a Builder in the asset's
@@ -150,6 +151,9 @@ interface ColumnSpec {
   sections: Section[]
   skirt: number
   mat: MatKey
+  /** Side the risers run up (a multiple of 90°, from +X toward +Z), and how far the bank sits off that line. */
+  bank: number
+  bankShift?: number
   platforms: { y: number; r: number; gap: number }[]
   manways: { y: number; az: number }[]
   davitAz: number
@@ -204,6 +208,7 @@ function column(b: Builder, spec: ColumnSpec) {
   const dz = Math.sin(spec.davitAz) * last.r * 0.7
   b.rod([dx, top - 0.4, dz], [dx, top + 2.0, dz], 0.07, 'steel')
   b.rod([dx, top + 2.0, dz], [dx * 2.6, top + 2.0, dz * 2.6], 0.055, 'steel')
+  dressColumn(b, { y0: first.y0, y1: last.y1, r: first.r, rMax: Math.max(...spec.sections.map((q) => q.r)), top, bearing: spec.bank, shift: spec.bankShift })
 }
 
 function contactor(b: Builder) {
@@ -211,6 +216,7 @@ function contactor(b: Builder) {
     sections: [{ y0: 3, y1: 29, r: 1.6 }],
     skirt: 3,
     mat: 'cladding',
+    bank: -Math.PI / 2,
     platforms: [
       { y: 9.5, r: 1.6, gap: 0.85 },
       { y: 16, r: 1.6, gap: -2.3 },
@@ -238,6 +244,8 @@ function regenerator(b: Builder) {
     sections: [{ y0: 3, y1: 22, r: 1.4 }],
     skirt: 3,
     mat: 'cladding',
+    bank: Math.PI,
+    bankShift: 0.85,
     platforms: [
       { y: 9, r: 1.4, gap: 2.3 },
       { y: 15.5, r: 1.4, gap: 0.8 },
@@ -280,6 +288,7 @@ function demethanizer(b: Builder) {
     ],
     skirt: 3.5,
     mat: 'silver',
+    bank: Math.PI / 2,
     platforms: [
       { y: 10, r: 1.4, gap: -1.1 },
       { y: 17.2, r: 1.4, gap: -2.1 },

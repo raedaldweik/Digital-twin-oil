@@ -25,8 +25,10 @@ and trigger incidents to watch them develop and be diagnosed.
   compressor trains, air cooler, amine contactor and regenerator, hot oil heater,
   mol sieve dehydrators, turboexpander and cold box, demethanizer, residue
   compressor, export metering, NGL spheres, condensate tanks and the flare, joined
-  by 26 routed pipe streams on a pipe rack, on a site with roads, buildings,
-  fence and lighting.
+  by 26 routed pipe streams on a pipe rack. Around them is a working site:
+  utility and firewater mains, control valve stations, a truck loading bay, a
+  power generation and switchgear area, chemical injection, an evaporation pond,
+  an accommodation camp with a telecom mast, roads, buildings, fence and lighting.
 - **Four views of the same model**
   - *Physical*: painted steel, cladding and concrete, at midday, golden hour or
     night. See "The physical view" below.
@@ -58,18 +60,25 @@ and trigger incidents to watch them develop and be diagnosed.
   itself: lamp fittings on every platform, stair tower, pipe rack bay and mast,
   lit control-room windows, floodlit process areas and red obstruction beacons
   on the tall structures. Reflections are re-rendered for each time of day.
+- **Sky.** Each time of day has a photographed sky (real clouds at midday, a
+  low sun at golden hour, a clear night) and the reflections on every surface
+  are re-rendered from that same photograph.
 - **Light.** The sun does most of the lighting and the sky only fills, so
   shadows are deep and everything sits on the ground. The shadow map follows
   the camera: it covers the whole site from the overview and tightens to a few
   centimetres per texel when you move in close.
-- **Surfaces.** Insulation cladding is laid in sheets with lapped joints, each
-  sheet a little dished so it reflects differently from its neighbour. Paint is
-  faded, rain-streaked and chipped to rust in places, concrete has pores,
-  hairline cracks and expansion joints, platforms are open bar grating,
-  buildings show their panel joints and the desert floor carries wind ripples.
-  All of it comes from one small detail texture generated at start-up and
-  applied in the shader, so there are still no texture downloads, and it fades
-  out in the diagram views where colour carries data.
+- **Surfaces.** Six photo-scanned materials (weathered paint, concrete,
+  asphalt, corrugated sheet, dune sand and gravel) are projected onto the
+  geometry in the shader, with their real surface relief and roughness, and
+  blended at two scales so they do not visibly repeat. On top of the scans,
+  insulation cladding is laid in sheets with lapped joints, paint is
+  rain-streaked and chipped to rust in places, concrete has expansion joints,
+  platforms are open bar grating and buildings show their panel joints. All of
+  it fades out in the diagram views, where colour carries data.
+- **Site detail.** Every process pad has its kerb, lighting, safety shower,
+  extinguishers, gas detectors, transmitters and junction boxes. Columns carry
+  risers, relief valves and level bridles. The rack is filled with utility
+  lines, expansion loops and drops to each unit.
 - **Steelwork and fittings.** Columns and beams are rolled H-sections on base
   plates, flanges are bolted pairs, handrails have toe plates, concrete has
   chamfered edges. The compressor trains carry the most detail: finned motor,
@@ -95,9 +104,9 @@ npm run build      # type-check and build to dist/
 npm run preview    # serve the production build
 ```
 
-Node 20 or newer. The build is fully static (`dist/`), uses relative paths and
-makes no network requests, so it can be hosted anywhere, including from a
-sub-path.
+Node 20 or newer. The build is fully static (`dist/`, about 8 MB including the
+textures and skies), uses relative paths and requests nothing outside its own
+folder, so it can be hosted anywhere, including from a sub-path.
 
 ### Controls
 
@@ -116,9 +125,10 @@ Append `?dpr=2` to the URL to pin the render resolution when taking stills.
 ## How it is built
 
 No 3D model files are downloaded. Every piece of equipment is generated in code
-from primitives, which keeps the whole scene to roughly 430,000 triangles in
-about 320 meshes, loads instantly, and means each object is addressable by
-its tag from the start.
+from primitives, which keeps the whole scene to roughly 660,000 triangles in
+about 330 meshes and means each object is addressable by its tag from the
+start. The only downloaded art is the set of scanned surfaces and sky
+photographs described under "Textures and skies" below.
 
 ```
 src/
@@ -133,9 +143,12 @@ src/
                   members as H-sections and lays texture coordinates in metres
     equipment.ts  One builder per asset type, incl. the separable compressor
     scenery.ts    Pads, roads, pipe rack, buildings, fence, site detail, dunes
+    dressing.ts   Everything between the units: utility and firewater mains,
+                  valve stations, loading bay, power generation, pond, camp
     materials.ts  Shared palette with one colour per view mode, and the
                   surface shaders (cladding, paint, concrete, grating, sand)
-    detail.ts     The generated detail texture those shaders sample
+    textures.ts   Loads the scanned surfaces and sky photographs
+    detail.ts     The generated detail texture the shaders also sample
     environment.ts  Reflection maps for day, golden hour and night
     Assets.tsx    Asset nodes, hit areas, labels, fans, exploded internals
     Piping.tsx    Stream tubes and the animated flow overlay
@@ -143,6 +156,9 @@ src/
     Life.tsx      Beacons, smoke and exhaust plumes, the patrol pickup
     CameraRig.tsx, Effects.tsx, Flame.tsx
   ui/         The HUD: top bar, asset list, inspector, copilot, charts, legend
+  assets/textures/  Packed scans and skies (see below)
+scripts/
+  fetch-textures.py  Downloads the source scans and repacks them
 ```
 
 The simulation advances in fixed 0.5 s steps. Each tag has a base value, noise,
@@ -153,6 +169,26 @@ up downstream.
 
 Stack: React 19, TypeScript, Vite, three.js, @react-three/fiber, drei,
 postprocessing (ambient occlusion, depth of field, outlines, bloom), zustand.
+
+### Textures and skies
+
+The surface scans and sky photographs come from [Poly Haven](https://polyhaven.com)
+and are in the public domain (CC0). They are repacked small for the web by
+`scripts/fetch-textures.py` (Python with Pillow and NumPy): each surface becomes a
+1024 px colour image and a second image holding its normal map and roughness, and
+each sky is cropped to the part above the horizon.
+
+| Used for | Poly Haven asset |
+| --- | --- |
+| Desert floor | `aerial_beach_01` |
+| Site gravel | `gravelly_sand` |
+| Concrete | `concrete_floor_worn_001` |
+| Roads | `asphalt_02` |
+| Weathered paint | `rusty_metal_sheet` |
+| Building sheeting | `corrugated_iron` |
+| Midday sky | `kloofendal_48d_partly_cloudy_puresky` |
+| Golden-hour sky | `kloppenheim_06_puresky` |
+| Night sky | `qwantani_night_puresky` |
 
 ## Taking it further
 

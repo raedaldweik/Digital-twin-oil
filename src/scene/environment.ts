@@ -1,9 +1,12 @@
 import * as THREE from 'three'
+import { SKY_BELOW } from './textures'
 
 /**
- * Reflection environments, one per time of day. Each is a small procedural
- * sky rendered once into a cube map and prefiltered, so polished metal picks up
- * a warm low sun at golden hour and the site lighting after dark.
+ * Reflection environments, one per time of day. Each is a small sky rendered
+ * into a cube map and prefiltered, so polished metal picks up a warm low sun
+ * at golden hour and the site lighting after dark. They start out procedural
+ * and are baked again with the photographed sky once it has loaded, which
+ * puts real cloud into every reflection.
  */
 
 export type EnvKey = 'day' | 'golden' | 'night'
@@ -23,6 +26,9 @@ interface EnvSpec {
   fill: [number, number, number]
   /** Site floodlights seen low on the horizon. */
   spots: number
+  /** How the photographed sky is graded: a gain per channel and a contrast exponent. */
+  photo: [number, number, number]
+  photoGamma: number
 }
 
 const ENVS: Record<EnvKey, EnvSpec> = {
@@ -36,6 +42,8 @@ const ENVS: Record<EnvKey, EnvSpec> = {
     halo: 0,
     fill: [1.6, 1.6, 1.6],
     spots: 0,
+    photo: [1.5, 1.5, 1.5],
+    photoGamma: 1,
   },
   golden: {
     skyTop: [0.34, 0.45, 0.72],
@@ -47,6 +55,8 @@ const ENVS: Record<EnvKey, EnvSpec> = {
     halo: 0.03,
     fill: [0.34, 0.4, 0.56],
     spots: 0,
+    photo: [1.5, 1.4, 1.3],
+    photoGamma: 1,
   },
   night: {
     skyTop: [0.012, 0.018, 0.04],
@@ -58,6 +68,8 @@ const ENVS: Record<EnvKey, EnvSpec> = {
     halo: 0.02,
     fill: [0, 0, 0],
     spots: 7,
+    photo: [0.1, 0.125, 0.18],
+    photoGamma: 1.7,
   },
 }
 
@@ -80,10 +92,21 @@ const FRAGMENT = /* glsl */ `
   uniform float uHalo;
   uniform vec3 uFill;
   uniform float uSpots;
+  uniform sampler2D uPhoto;
+  uniform float uPhotoOn;
+  uniform vec3 uPhotoGain;
+  uniform float uPhotoGamma;
+  uniform float uPhotoSpan;
   varying vec3 vDir;
   void main() {
     vec3 d = normalize(vDir);
     vec3 sky = mix(uSkyHorizon, uSkyTop, pow(clamp(d.y, 0.0, 1.0), 0.45));
+    if (uPhotoOn > 0.5) {
+      vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 1.0 - acos(clamp(d.y, -1.0, 1.0)) / uPhotoSpan);
+      vec3 pic = pow(texture2D(uPhoto, uv).rgb, vec3(uPhotoGamma)) * uPhotoGain;
+      // The photograph fades into the haze colour at the horizon, as the sky dome does.
+      sky = mix(pic, uSkyHorizon * 0.8, smoothstep(0.07, -0.01, d.y) * 0.85);
+    }
     float s = max(dot(d, uSunDir), 0.0);
     sky += uSun * (smoothstep(uSunCos, uSunCos + 0.002, s) + pow(s, 10.0) * uHalo);
     vec3 f = normalize(vec3(0.52, 0.33, 0.66));
@@ -97,8 +120,15 @@ const FRAGMENT = /* glsl */ `
   }
 `
 
+export interface Environments {
+  maps: Record<EnvKey, THREE.Texture>
+  /** Bake one environment again around a photographed sky. */
+  setSky: (key: EnvKey, photo: THREE.Texture) => void
+  dispose: () => void
+}
+
 /** Render and prefilter the three environments. `sunDirs` gives the light direction for each. */
-export function bakeEnvironments(gl: THREE.WebGLRenderer, sunDirs: Record<EnvKey, THREE.Vector3>): { maps: Record<EnvKey, THREE.Texture>; dispose: () => void } {
+export function bakeEnvironments(gl: THREE.WebGLRenderer, sunDirs: Record<EnvKey, THREE.Vector3>): Environments {
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -116,6 +146,11 @@ export function bakeEnvironments(gl: THREE.WebGLRenderer, sunDirs: Record<EnvKey
       uHalo: { value: 0 },
       uFill: { value: new THREE.Vector3() },
       uSpots: { value: 0 },
+      uPhoto: { value: null as THREE.Texture | null },
+      uPhotoOn: { value: 0 },
+      uPhotoGain: { value: new THREE.Vector3(1, 1, 1) },
+      uPhotoGamma: { value: 1 },
+      uPhotoSpan: { value: THREE.MathUtils.degToRad(90 + SKY_BELOW) },
     },
   })
   const geometry = new THREE.SphereGeometry(10, 48, 24)
@@ -124,9 +159,11 @@ export function bakeEnvironments(gl: THREE.WebGLRenderer, sunDirs: Record<EnvKey
   const target = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: false })
   const camera = new THREE.CubeCamera(0.1, 100, target)
   const pmrem = new THREE.PMREMGenerator(gl)
-  const targets: THREE.WebGLRenderTarget[] = []
+  const targets = {} as Record<EnvKey, THREE.WebGLRenderTarget>
   const maps = {} as Record<EnvKey, THREE.Texture>
-  for (const key of Object.keys(ENVS) as EnvKey[]) {
+  let disposed = false
+
+  const bake = (key: EnvKey, photo: THREE.Texture | null) => {
     const spec = ENVS[key]
     const u = material.uniforms
     u.uSkyTop.value.fromArray(spec.skyTop)
@@ -137,16 +174,33 @@ export function bakeEnvironments(gl: THREE.WebGLRenderer, sunDirs: Record<EnvKey
     u.uSunDir.value.copy(sunDirs[key])
     u.uSunCos.value = spec.sunCos
     u.uHalo.value = spec.halo
-    u.uFill.value.fromArray(spec.fill)
+    // Real cloud already gives highlights something to show, so the studio panel can step back.
+    u.uFill.value.fromArray(spec.fill).multiplyScalar(photo ? 0.4 : 1)
     u.uSpots.value = spec.spots
+    u.uPhoto.value = photo
+    u.uPhotoOn.value = photo ? 1 : 0
+    u.uPhotoGain.value.fromArray(spec.photo)
+    u.uPhotoGamma.value = spec.photoGamma
     camera.update(gl, scene)
     const filtered = pmrem.fromCubemap(target.texture)
-    targets.push(filtered)
+    targets[key]?.dispose()
+    targets[key] = filtered
     maps[key] = filtered.texture
   }
-  pmrem.dispose()
-  target.dispose()
-  geometry.dispose()
-  material.dispose()
-  return { maps, dispose: () => targets.forEach((t) => t.dispose()) }
+  for (const key of Object.keys(ENVS) as EnvKey[]) bake(key, null)
+
+  return {
+    maps,
+    setSky: (key, photo) => {
+      if (!disposed) bake(key, photo)
+    },
+    dispose: () => {
+      disposed = true
+      pmrem.dispose()
+      target.dispose()
+      geometry.dispose()
+      material.dispose()
+      for (const t of Object.values(targets)) t.dispose()
+    },
+  }
 }
