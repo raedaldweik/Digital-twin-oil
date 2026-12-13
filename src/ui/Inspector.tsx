@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { fmt, sim } from '../sim/engine'
+import { OPEN_VIEWS } from '../sim/explode'
+import { assetParts } from '../scene/registry'
 import { ASSET_BY_ID } from '../sim/plant'
 import type { AssetId } from '../sim/types'
 import { useApp, useTick } from '../state/store'
 import { Sparkline, TrendChart } from './charts'
 import { mmss, rulLabel, scenarioTouches } from './format'
 import { IconClock, IconClose, IconLayers, IconSpark, IconWrench, STATUS_META, StatusPill, ToneIcon, type Tone } from './icons'
-
-const EXPLODABLE: AssetId[] = ['K-201A', 'K-201B', 'K-901']
 
 function HealthRing({ value, tone }: { value: number; tone: Tone }) {
   const r = 25
@@ -54,6 +54,7 @@ export function Inspector({ id }: { id: AssetId }) {
   const rul = st.rulMin !== null ? rulLabel(id) : null
   const activeFor = (key: string) => alarms.find((a) => a.active && a.asset === id && a.tag === key && a.level !== 'trip')
   const tripped = alarms.find((a) => a.active && a.asset === id && a.level === 'trip')
+  const parts = exploded ? (assetParts.get(id) ?? []) : []
 
   return (
     <section className="glass panel" aria-label={`${id} ${def.name}`}>
@@ -124,13 +125,31 @@ export function Inspector({ id }: { id: AssetId }) {
             <IconSpark />
             Investigate with Copilot
           </button>
-          {EXPLODABLE.includes(id) && (
+          {OPEN_VIEWS[id] && (
             <button className={`btn ${exploded ? 'on' : ''}`} aria-pressed={exploded} onClick={() => setExploded(!exploded)} style={{ flex: '0 0 auto' }}>
               <IconLayers />
-              Exploded view
+              {OPEN_VIEWS[id].label}
             </button>
           )}
         </div>
+
+        {parts.length > 0 && (
+          <ol className="parts-key" aria-label="Parts shown">
+            {parts.map((p, i) => {
+              const live = p.live?.() ?? null
+              return (
+                <li key={p.key} data-state={live?.state ?? 'normal'}>
+                  <span className="pk-num">{i + 1}</span>
+                  <div>
+                    <div className="pk-name">{p.label}</div>
+                    {p.note && <div className="pk-note">{p.note}</div>}
+                    {live && <div className="pk-live num">{live.text}</div>}
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        )}
 
         <div className="chart-card">
           <div className="chart-head">

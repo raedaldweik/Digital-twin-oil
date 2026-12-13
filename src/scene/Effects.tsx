@@ -116,10 +116,13 @@ export function Effects({ lite = false }: { lite?: boolean }) {
   const [ready, setReady] = useState(false)
   useEffect(() => setReady(true), [])
 
-  const focus = useMemo(() => (ready ? meshesFor([selected, hovered]) : []), [ready, selected, hovered])
+  // A unit that has been opened up is drawn without an outline: it would trace every part inside it.
+  const open = useApp((s) => (s.exploded ? s.selected : null))
+  const focus = useMemo(() => (ready ? meshesFor([selected, hovered].filter((id) => id !== open)) : []), [ready, selected, hovered, open])
 
-  const degradedKey = ASSET_IDS.filter((id) => statuses[id] === 'degraded').join('|')
-  const criticalKey = ASSET_IDS.filter((id) => statuses[id] === 'critical').join('|')
+  // The alarm outlines show through whatever stands in front, so they go too while a unit is open.
+  const degradedKey = open ? '' : ASSET_IDS.filter((id) => statuses[id] === 'degraded').join('|')
+  const criticalKey = open ? '' : ASSET_IDS.filter((id) => statuses[id] === 'critical').join('|')
   const degraded = useMemo(() => (ready && degradedKey ? meshesFor(degradedKey.split('|') as AssetId[]) : []), [ready, degradedKey])
   const critical = useMemo(() => (ready && criticalKey ? meshesFor(criticalKey.split('|') as AssetId[]) : []), [ready, criticalKey])
 

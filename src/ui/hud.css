@@ -847,6 +847,66 @@
   height: 36px;
 }
 
+/* The parts of an opened unit, listed against the numbered markers. Narrow screens only. */
+.parts-key {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+.parts-key li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+.pk-num {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.parts-key li[data-state='warning'] .pk-num {
+  background: var(--warning);
+  color: var(--ink);
+}
+.parts-key li[data-state='critical'] .pk-num {
+  background: var(--critical);
+  color: #fff;
+}
+.pk-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.pk-note {
+  font-size: 12px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.pk-live {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.parts-key li[data-state='warning'] .pk-live {
+  color: var(--ink);
+  font-weight: 600;
+}
+.parts-key li[data-state='critical'] .pk-live {
+  color: var(--critical);
+  font-weight: 600;
+}
+
 .chart-card {
   border-radius: 14px;
   background: var(--fill);
@@ -1614,6 +1674,30 @@
   .hud.panel-open .bottom-zone,
   .hud.panel-open .legend {
     display: none;
+  }
+  /* A unit that is opened up gets the screen: the sheet shrinks to the list of its parts */
+  .hud.opened .kpis,
+  .hud.opened .left-col,
+  .hud.opened .panel-sub,
+  .hud.opened .panel-desc,
+  .hud.opened .panel-body > :not(.parts-key):not(.panel-actions) {
+    display: none;
+  }
+  .hud.opened .right-slot {
+    top: 54%;
+  }
+  .hud.opened .panel-head {
+    padding: 10px 10px 8px 14px;
+  }
+  .hud.opened .panel-title {
+    font-size: 17px;
+  }
+  .hud.opened .panel-body {
+    padding: 12px 14px 14px;
+    gap: 14px;
+  }
+  .hud.opened .parts-key {
+    display: flex;
   }
   .bottom-zone {
     bottom: 8px;

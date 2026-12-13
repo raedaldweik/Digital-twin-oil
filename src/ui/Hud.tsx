@@ -14,6 +14,7 @@ export function Hud() {
   const copilot = useApp((s) => s.copilot)
   const run = useApp((s) => s.copilotRun)
   const railOpen = useApp((s) => s.railOpen)
+  const opened = useApp((s) => s.exploded && s.selected !== null && s.copilot === null)
 
   useEffect(() => {
     // Start with the rail collapsed on small screens.
@@ -37,7 +38,7 @@ export function Hud() {
 
   const panelOpen = !!copilot || !!selected
   return (
-    <div className={`hud ${railOpen ? 'rail-open' : ''} ${panelOpen ? 'panel-open' : ''}`}>
+    <div className={`hud ${railOpen ? 'rail-open' : ''} ${panelOpen ? 'panel-open' : ''} ${opened ? 'opened' : ''}`}>
       <TopBar />
       <div className="left-col">
         <LeftRail />

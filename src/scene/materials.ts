@@ -27,7 +27,7 @@ interface Spec {
   emissive?: string
 }
 
-export type Weather = 'paint' | 'clad' | 'panel' | 'roof' | 'concrete' | 'road' | 'sand' | 'grating'
+export type Weather = 'paint' | 'clad' | 'panel' | 'roof' | 'concrete' | 'road' | 'sand' | 'grating' | 'media' | 'balls' | 'pack'
 
 /**
  * Surface wear. Flat colours read as a model; a real plant is sun-bleached,
@@ -316,11 +316,28 @@ const WX_GRATING = /* glsl */ `
   metalnessFactor *= 1.0 - wxSlot;
 `
 
+// Granular fill inside vessels: adsorbent beads, ceramic balls, random packing. The gravel scan gives the grain at
+// whatever size WX_GRAIN asks for. Above uWetY the bed is loaded, and takes the colour it is given.
+const WX_MEDIA = /* glsl */ `
+  vec3 wxW = wxWeights();
+  vec3 wxQ = vWxPos * WX_GRAIN;
+  vec3 wxT = wxTriA(uFillA, wxQ, wxW);
+  vec4 wxS = wxTriN(uFillN, wxQ, wxW, wxObjectNormal(), uWeather);
+  float wxL = dot(wxT, vec3(0.3333)) / ${lum(SCAN_MEAN.fill.rgb)};
+  float wxGr = mix(1.0, clamp(0.3 + 0.7 * wxL, 0.35, 1.6), uWeather);
+  float wxWet = smoothstep(uWetY - 0.3, uWetY + 0.3, vWxPos.y + (wxL - 1.0) * 0.15);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uWetTint, wxWet) * wxGr;
+  roughnessFactor = clamp(roughnessFactor + (wxS.w - ${SCAN_MEAN.fill.rough.toFixed(2)}) * 0.5 * uWeather, 0.15, 1.0);
+  normal = wxToView(wxS.xyz, faceDirection);
+`
+
 interface Recipe {
   /** Scans the shader samples. */
   scans: ScanKey[]
   defines?: Record<string, string>
   body: string
+  /** Takes a loaded zone: per-material uniforms uWetY and uWetTint. */
+  wet?: boolean
 }
 
 const RECIPES: Record<Weather, Recipe> = {
@@ -332,9 +349,16 @@ const RECIPES: Record<Weather, Recipe> = {
   road: { scans: ['asphalt'], body: WX_ROAD },
   sand: { scans: ['dune', 'fill'], body: WX_SAND },
   grating: { scans: [], body: WX_GRATING },
+  media: { scans: ['fill'], defines: { WX_GRAIN: '3.4' }, body: WX_MEDIA, wet: true },
+  balls: { scans: ['fill'], defines: { WX_GRAIN: '1.5' }, body: WX_MEDIA, wet: true },
+  pack: { scans: ['fill'], defines: { WX_GRAIN: '1.1' }, body: WX_MEDIA, wet: true },
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+
+const OWN = new WeakMap<THREE.Material, Record<string, THREE.IUniform>>()
+/** The uniforms that belong to one material: the loaded zone of a bed, for instance. */
+export const ownUniforms = (mat: THREE.Material) => OWN.get(mat) ?? {}
 
 /** Add surface detail to a standard material. Clones need it applied again: three does not copy shader hooks. */
 export function applyWeather(mat: THREE.MeshStandardMaterial, kind: Weather) {
@@ -344,10 +368,14 @@ export function applyWeather(mat: THREE.MeshStandardMaterial, kind: Weather) {
       .map(([k, v]) => `#define ${k} ${v}`)
       .join('\n') +
     '\n' +
-    recipe.scans.map((k) => `uniform sampler2D u${cap(k)}A;\nuniform sampler2D u${cap(k)}N;`).join('\n')
+    recipe.scans.map((k) => `uniform sampler2D u${cap(k)}A;\nuniform sampler2D u${cap(k)}N;`).join('\n') +
+    (recipe.wet ? '\nuniform float uWetY;\nuniform vec3 uWetTint;' : '')
   mat.userData.weather = kind
+  // Uniforms of this material alone. They are made here, never copied: a clone must not share them.
+  const own: Record<string, THREE.IUniform> = recipe.wet ? { uWetY: { value: 1e6 }, uWetTint: { value: new THREE.Color(1, 1, 1) } } : {}
+  OWN.set(mat, own)
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, SURFACE)
+    Object.assign(shader.uniforms, SURFACE, own)
     for (const k of recipe.scans) {
       shader.uniforms[`u${cap(k)}A`] = SCANS[k].a
       shader.uniforms[`u${cap(k)}N`] = SCANS[k].n
@@ -371,6 +399,21 @@ const SPECS = {
   casing: { color: '#2c6a8f', roughness: 0.38, metalness: 0.35, body: true, side: THREE.DoubleSide, envMapIntensity: 0.75, weather: 'paint' },
   red: { color: '#c63a2f', roughness: 0.45, metalness: 0.25, body: true, envMapIntensity: 0.6, weather: 'paint' },
   bronze: { color: '#b98a4a', roughness: 0.3, metalness: 0.9, body: true, envMapIntensity: 1.0 },
+  // Bare turned and milled metal inside a machine, and the windings of its magnets
+  machined: { color: '#d4d8db', roughness: 0.24, metalness: 1, body: true, envMapIntensity: 1.1 },
+  copper: { color: '#c8733a', roughness: 0.38, metalness: 0.9, body: true, envMapIntensity: 0.9 },
+  // Inside equipment: seen only when a unit is opened up
+  liner: { color: '#8e949a', roughness: 0.7, metalness: 0.25, body: true, side: THREE.DoubleSide, envMapIntensity: 0.4, weather: 'paint' },
+  lag: { color: '#e4d9b8', roughness: 0.95, metalness: 0, body: true, side: THREE.DoubleSide, envMapIntensity: 0.2 },
+  sieve: { color: '#cbb58d', roughness: 0.85, metalness: 0, body: true, envMapIntensity: 0.25, weather: 'media' },
+  ceramic: { color: '#ece8dc', roughness: 0.7, metalness: 0, body: true, envMapIntensity: 0.3, weather: 'balls' },
+  packing: { color: '#aab0b5', roughness: 0.42, metalness: 0.8, body: true, envMapIntensity: 0.9, weather: 'pack' },
+  brick: { color: '#cfb98f', roughness: 0.95, metalness: 0, body: true, side: THREE.DoubleSide, envMapIntensity: 0.2, weather: 'concrete' },
+  scale: { color: '#5b524b', roughness: 0.7, metalness: 0.45, body: true, envMapIntensity: 0.5, weather: 'paint' },
+  oil: { color: '#7a5a22', roughness: 0.06, metalness: 0, body: true, transparent: true, opacity: 0.82, envMapIntensity: 1.2 },
+  amine: { color: '#cf9f3d', roughness: 0.08, metalness: 0, body: true, transparent: true, opacity: 0.8, envMapIntensity: 1.2 },
+  // Water, and the cryogenic liquid in the demethanizer
+  clear: { color: '#9fc4d8', roughness: 0.05, metalness: 0, body: true, transparent: true, opacity: 0.7, envMapIntensity: 1.3 },
   // Structure on and around equipment
   steel: { color: clay('#8b929a', '#cfc9bd', '#2b3038', '#1f222b'), roughness: 0.55, metalness: 0.55, envMapIntensity: 0.55, weather: 'paint' },
   yellow: { color: clay('#f0b50c', '#d3ccbd', '#3a3f48', '#272a34'), roughness: 0.5, metalness: 0.2, envMapIntensity: 0.4, weather: 'paint' },
@@ -411,6 +454,8 @@ for (const key of Object.keys(SPECS) as MatKey[]) {
     metalness: spec.metalness,
     side: spec.side ?? THREE.FrontSide,
     envMapIntensity: spec.envMapIntensity ?? 1,
+    transparent: spec.transparent ?? false,
+    opacity: spec.opacity ?? 1,
   })
   mat.name = key
   mat.userData.body = !!spec.body
@@ -433,14 +478,32 @@ for (const key of Object.keys(SPECS) as MatKey[]) {
 
 export const isBody = (m: THREE.Material) => !!m.userData.body
 
+const CLONES: { mat: THREE.MeshStandardMaterial; key: MatKey }[] = []
+
+/**
+ * A private copy of a shared material, for a part that fades, glows or carries its own state.
+ * It keeps the surface detail and follows the environment and the view mode like the original.
+ */
+export function cloneMaterial(key: MatKey): THREE.MeshStandardMaterial {
+  const spec = SPECS[key] as Spec
+  const mat = MAT[key].clone()
+  mat.name = key
+  mat.userData.body = !!spec.body
+  if (spec.weather) applyWeather(mat, spec.weather)
+  const modes = MODE_COLORS.get(MAT[key])
+  if (modes) MODE_COLORS.set(mat, modes)
+  CLONES.push({ mat, key })
+  return mat
+}
+
 /**
  * Give every shared material the environment map explicitly. A material that
  * only inherits scene.environment ignores its own envMapIntensity, and the
  * sand must reflect far less sky than polished cladding does.
  */
 export function setEnvironment(texture: THREE.Texture | null) {
-  for (const key of Object.keys(MAT) as MatKey[]) {
-    const mat = MAT[key]
+  const all = [...(Object.keys(MAT) as MatKey[]).map((key) => MAT[key]), ...CLONES.map((c) => c.mat)]
+  for (const mat of all) {
     // Gaining or losing a map changes the shader; swapping one prefiltered map for another does not.
     if (!mat.envMap !== !texture) mat.needsUpdate = true
     mat.envMap = texture
@@ -450,6 +513,7 @@ export function setEnvironment(texture: THREE.Texture | null) {
 /** Scale the reflections of every shared material, keeping their relative strengths. */
 export function setEnvironmentStrength(k: number) {
   for (const key of Object.keys(MAT) as MatKey[]) MAT[key].envMapIntensity = ENV_BASE[key] * k
+  for (const c of CLONES) c.mat.envMapIntensity = ENV_BASE[c.key] * k
 }
 
 /** Brightness of the site lamps and of the lit windows. Zero in daylight and in the diagram views. */

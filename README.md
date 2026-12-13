@@ -40,9 +40,9 @@ and trigger incidents to watch them develop and be diagnosed.
 - **Live telemetry on every asset.** Floating labels in the scene, and an
   inspector with health, utilisation, five-minute trends against alarm limits,
   specifications and maintenance history.
-- **Exploded compressor view.** The three compressor trains open up: the upper
-  casing lifts off, and the rotor, dry gas seals and journal bearings separate and
-  are labelled. A bearing that is overheating in the simulation glows.
+- **Open up the equipment.** Eleven of the sixteen assets can be opened from the
+  inspector, and every part inside is labelled, many with a live reading. See
+  "Inside the equipment" below.
 - **Three incidents you can trigger**: compressor bearing wear, air cooler fan
   failure and dehydrator moisture breakthrough. Each one develops over a couple of
   minutes, raises alarms, predicts time to trip, and ends differently depending on
@@ -91,9 +91,39 @@ and trigger incidents to watch them develop and be diagnosed.
   night, the heater stack and turbine exhaust carry a faint haze, and a pickup
   patrols the service road.
 
-| Flow view | Exploded compressor |
+![Flow view](docs/flow.jpg)
+
+### Inside the equipment
+
+Select an asset and press **Exploded view** or **Cutaway view** in the
+inspector. The camera moves in, the asset list folds away, and the unit opens.
+What is inside follows the simulation, so an incident shows up there too.
+On a phone the parts carry numbered markers instead of labels, and the sheet
+at the bottom lists them with their readings.
+
+| Unit | What opens | What you see |
+| --- | --- | --- |
+| Compressor trains (3) | The upper casing lifts off | Rotor with five impellers, dry gas seals, journal bearings. A bearing that is overheating glows and reports its temperature and vibration. |
+| Turboexpander | The casings fade to a ghost and the cartridge is drawn out | Expander wheel, inlet guide vanes, shaft, magnetic and thrust bearings, labyrinth seals, compressor wheel. The rotor turns; speed and vibration are live. |
+| Air cooler | Plenums, fan rings, fans and guards lift apart | The tube bundle, and four fans on their shafts. A fan that trips coasts to a stop and says so. |
+| Inlet separator | The south face of the shell | Inlet vane, calming baffle, coalescer pack, weir, mist eliminator, and the condensate at its simulated level. |
+| Mol sieve dehydrators | The north face of each vessel | Distributor, hold-down layer, the sieve bed, support grid. The loaded part of each bed is shown, the bed under regeneration glows, and the breakthrough incident fills bed B. |
+| Amine contactor | A third of the shell, full height | 24 trays with amine crossing them and falling through the downcomers, gas inlet, sump, mist eliminator. |
+| Amine regenerator | A third of the shell, full height | Two packed beds, distributors, wash trays, chimney tray, and the sump at its simulated level. |
+| Demethanizer | A third of the shell above the reboiler | Stripping trays, chimney tray, the feed inlet where the column widens, rectifying trays. |
+| Hot oil heater | A wedge of the firebox and the front of the convection box | Refractory lining, the ring of radiant tubes, eight burners alight, the convection bank. The pass with the hot band shows its skin temperature. |
+
+| Turboexpander | Hot oil heater at night |
 | --- | --- |
-| ![Flow view](docs/flow.jpg) | ![Exploded compressor](docs/exploded.jpg) |
+| ![Turboexpander with its cartridge drawn out](docs/open-expander.jpg) | ![Fired heater with a wedge of the firebox removed](docs/open-heater.jpg) |
+
+| Amine contactor | Mol sieve dehydrators during a breakthrough |
+| --- | --- |
+| ![Trays inside the amine contactor](docs/open-contactor.jpg) | ![Dehydrator beds, bed B saturated](docs/open-dehydrators.jpg) |
+
+| Inlet compressor | Air cooler with a fan tripped |
+| --- | --- |
+| ![Exploded compressor](docs/exploded.jpg) | ![Air cooler lifted apart](docs/open-aircooler.jpg) |
 
 ## Run it
 
@@ -117,6 +147,7 @@ folder, so it can be hosted anywhere, including from a sub-path.
 | Wheel, or pinch | Zoom toward the cursor |
 | Click an asset or its label | Select and fly to it |
 | Click empty ground, or `Esc` | Back to the overview |
+| Exploded view / Cutaway view (inspector) | Open the selected unit, or close it again |
 | `1` to `4` | Physical, Health, Flow, Thermal |
 | Day / Golden hour / Night (bottom left) | Time of day in the physical view |
 
@@ -125,8 +156,8 @@ Append `?dpr=2` to the URL to pin the render resolution when taking stills.
 ## How it is built
 
 No 3D model files are downloaded. Every piece of equipment is generated in code
-from primitives, which keeps the whole scene to roughly 660,000 triangles in
-about 330 meshes and means each object is addressable by its tag from the
+from primitives, which keeps the whole scene to roughly 700,000 triangles in
+about 380 meshes and means each object is addressable by its tag from the
 start. The only downloaded art is the set of scanned surfaces and sky
 photographs described under "Textures and skies" below.
 
@@ -137,11 +168,15 @@ src/
     streams.ts  Pipe routes and services
     engine.ts   Fixed-step process simulation, alarms, events, scenarios, KPIs
     copilot.ts  Rule-based investigations (the seam for a language model)
+    explode.ts  Which assets open up, and how the camera frames each
   state/      Zustand store: selection, view mode, and a 2 Hz snapshot of the sim
   scene/      React Three Fiber scene
     builder.ts    Merges primitives into one mesh per material; draws steel
                   members as H-sections and lays texture coordinates in metres
-    equipment.ts  One builder per asset type, incl. the separable compressor
+    equipment.ts  One builder per asset type, with the internals of each
+                  unit that opens
+    parts.ts      Parts that move, fade, spin or appear when a unit is opened,
+                  and the cut that takes a piece out of a shell
     scenery.ts    Pads, roads, pipe rack, buildings, fence, site detail, dunes
     dressing.ts   Everything between the units: utility and firewater mains,
                   valve stations, loading bay, power generation, pond, camp
@@ -150,7 +185,8 @@ src/
     textures.ts   Loads the scanned surfaces and sky photographs
     detail.ts     The generated detail texture the shaders also sample
     environment.ts  Reflection maps for day, golden hour and night
-    Assets.tsx    Asset nodes, hit areas, labels, fans, exploded internals
+    Assets.tsx    Asset nodes, hit areas, labels, the opened-up views and
+                  their inspection lamps
     Piping.tsx    Stream tubes and the animated flow overlay
     Atmosphere.tsx  Sky, sun, fog and site lighting for every look
     Life.tsx      Beacons, smoke and exhaust plumes, the patrol pickup

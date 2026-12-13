@@ -12,7 +12,7 @@ const Y = new THREE.Vector3(0, 1, 0)
 const v = (p: V3) => new THREE.Vector3(p[0], p[1], p[2])
 
 /** Rotate a geometry whose long axis is Y so that it runs along `axis`. */
-function orient(geo: THREE.BufferGeometry, axis: Axis) {
+export function orient(geo: THREE.BufferGeometry, axis: Axis) {
   if (axis === 'x') geo.rotateZ(-Math.PI / 2)
   else if (axis === 'z') geo.rotateX(Math.PI / 2)
   return geo
@@ -230,22 +230,113 @@ export class Builder {
     return this.add(g, mat)
   }
 
-  /** Solid of revolution from [radius, height] pairs, around `axis`, based at `pos`. */
-  lathe(profile: [number, number][], mat: MatKey, pos: V3, opts: { axis?: Axis; seg?: number } = {}): this {
+  /**
+   * Solid of revolution from [radius, height] pairs, around `axis`, based at `pos`.
+   * `start` and `arc` keep only a sector of it, measured from +X toward +Z before `axis` is applied.
+   */
+  lathe(shape: [number, number][], mat: MatKey, pos: V3, opts: { axis?: Axis; seg?: number; start?: number; arc?: number; crisp?: boolean } = {}): this {
+    // A turned part has sharp shoulders: doubling each point keeps the shading from rounding them over.
+    const profile = opts.crisp ? shape.flatMap((p, i) => (i > 0 && i < shape.length - 1 ? [p, p] : [p])) : shape
     const widest = profile.reduce((m, [r]) => Math.max(m, r), 0)
-    const seg = Math.max(opts.seg ?? 28, roundness(widest))
+    const arc = opts.arc ?? TAU
+    const seg = Math.max(3, Math.round((Math.max(opts.seg ?? 28, roundness(widest)) * arc) / TAU))
     const g = new THREE.LatheGeometry(
       profile.map(([r, y]) => new THREE.Vector2(r, y)),
       seg,
+      opts.start === undefined && opts.arc === undefined ? 0 : Math.PI / 2 - ((opts.start ?? 0) + arc),
+      arc,
     )
     // U around the widest part, V along the profile, both in metres.
     const n = profile.length
     const run = [0]
     for (let j = 1; j < n; j++) run.push(run[j - 1] + Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]))
     const uv = g.attributes.uv
-    for (let i = 0; i <= seg; i++) for (let j = 0; j < n; j++) uv.setXY(i * n + j, (i / seg) * TAU * widest, run[j])
+    for (let i = 0; i <= seg; i++) for (let j = 0; j < n; j++) uv.setXY(i * n + j, (i / seg) * arc * widest, run[j])
     orient(g, opts.axis ?? 'y')
     g.translate(pos[0], pos[1], pos[2])
+    return this.add(g, mat)
+  }
+
+  /**
+   * Skin over a row of closed rings of points, capped at both ends: blades, vanes, anything with a changing section.
+   * Every ring has the same number of points, in order anticlockwise as seen looking back from the next ring.
+   */
+  loft(rings: V3[][], mat: MatKey): this {
+    const n = rings[0].length
+    const m = rings.length
+    const pos: number[] = []
+    const uv: number[] = []
+    const idx: number[] = []
+    rings.forEach((ring, j) =>
+      ring.forEach((p, i) => {
+        pos.push(p[0], p[1], p[2])
+        uv.push(i / n, j / (m - 1))
+      }),
+    )
+    for (let j = 0; j < m - 1; j++)
+      for (let i = 0; i < n; i++) {
+        const a = j * n + i
+        const b = j * n + ((i + 1) % n)
+        idx.push(a, b, a + n, b, b + n, a + n)
+      }
+    for (const end of [0, m - 1]) {
+      const ring = rings[end]
+      const c = pos.length / 3
+      const mid = ring.reduce((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n, s[2] + p[2] / n], [0, 0, 0])
+      pos.push(mid[0], mid[1], mid[2])
+      uv.push(0.5, 0.5)
+      for (const p of ring) {
+        pos.push(p[0], p[1], p[2])
+        uv.push(0.5, 0.5)
+      }
+      for (let i = 0; i < n; i++) {
+        const a = c + 1 + i
+        const b = c + 1 + ((i + 1) % n)
+        if (end === 0) idx.push(c, b, a)
+        else idx.push(c, a, b)
+      }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+    g.setIndex(idx)
+    g.computeVertexNormals()
+    return this.add(g, mat)
+  }
+
+  /** Thin plate through a grid of points, given as rows of equal length. Both faces are drawn, `thick` apart. */
+  plate(grid: V3[][], thick: number, mat: MatKey): this {
+    const n = grid[0].length
+    const flat = new THREE.BufferGeometry()
+    flat.setAttribute('position', new THREE.Float32BufferAttribute(grid.flat(2), 3))
+    const quads: number[] = []
+    for (let j = 0; j < grid.length - 1; j++)
+      for (let i = 0; i < n - 1; i++) {
+        const a = j * n + i
+        quads.push(a, a + 1, a + n, a + 1, a + n + 1, a + n)
+      }
+    flat.setIndex(quads)
+    flat.computeVertexNormals()
+    const p = flat.attributes.position
+    const nor = flat.attributes.normal
+    const count = p.count
+    const pos: number[] = []
+    const normal: number[] = []
+    const uv: number[] = []
+    for (const side of [1, -1])
+      for (let i = 0; i < count; i++) {
+        pos.push(p.getX(i) + (side * nor.getX(i) * thick) / 2, p.getY(i) + (side * nor.getY(i) * thick) / 2, p.getZ(i) + (side * nor.getZ(i) * thick) / 2)
+        normal.push(side * nor.getX(i), side * nor.getY(i), side * nor.getZ(i))
+        uv.push((i % n) * 0.1, Math.floor(i / n) * 0.1)
+      }
+    const idx = [...quads]
+    for (let k = 0; k < quads.length; k += 3) idx.push(quads[k] + count, quads[k + 2] + count, quads[k + 1] + count)
+    flat.dispose()
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+    g.setIndex(idx)
     return this.add(g, mat)
   }
 

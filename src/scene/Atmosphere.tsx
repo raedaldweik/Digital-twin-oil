@@ -1,6 +1,8 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
+import { OPEN_VIEWS, type OpenView } from '../sim/explode'
+import { ASSET_BY_ID } from '../sim/plant'
 import type { Daylight, ViewMode } from '../sim/types'
 import { useApp } from '../state/store'
 import { bakeEnvironments, type EnvKey } from './environment'
@@ -109,6 +111,23 @@ const FLOODS: { at: [number, number, number]; color: string; power: number; reac
   { at: [41, 22, 83], color: '#ffcf96', power: 1000, reach: 95 },
   { at: [-52, 23, 85], color: '#ffcf96', power: 1050, reach: 95 },
 ]
+
+type Lamps = NonNullable<OpenView['lamps']>
+
+/**
+ * Inspection lamps for a unit that has been opened up. They borrow the two
+ * floods farthest from it rather than add lights to the scene: every extra
+ * light is paid for by every surface on the site, open or not. A borrowed
+ * flood fades out where it hangs, moves, and comes up again as the lamp.
+ */
+const inspection = { level: 0, lamps: null as Lamps | null, origin: [0, 0, 0] as readonly number[], borrowed: [] as number[] }
+
+function borrowFloods(x: number, z: number): number[] {
+  return FLOODS.map((f, i) => ({ i, d: Math.hypot(f.at[0] - x, f.at[2] - z) }))
+    .sort((a, b) => b.d - a.d)
+    .slice(0, 2)
+    .map((f) => f.i)
+}
 
 const SKY_VERTEX = /* glsl */ `
   varying vec3 vDir;
@@ -431,9 +450,33 @@ export function Atmosphere() {
     state.weather += (target.weather - state.weather) * a
     setLampLevel(state.lamps, state.windows)
     SURFACE.uWeather.value = state.weather
+    const app = useApp.getState()
+    const want = (app.exploded && app.selected && mode === 'physical' && OPEN_VIEWS[app.selected]?.lamps) || null
+    // One unit's lamps go out before another's come on.
+    if (want !== inspection.lamps && inspection.level < 0.01) {
+      inspection.lamps = want
+      if (want && app.selected) {
+        inspection.origin = ASSET_BY_ID[app.selected].position
+        inspection.borrowed = borrowFloods(inspection.origin[0], inspection.origin[2])
+      }
+    }
+    inspection.level += ((want && want === inspection.lamps ? 1 : 0) - inspection.level) * (1 - Math.exp(-dt * 3.2))
+    if (inspection.level < 0.004) inspection.level = 0
     FLOODS.forEach((f, i) => {
       const light = floods.current[i]
-      if (light) light.intensity = f.power * state.floods
+      if (!light) return
+      const lamp = inspection.lamps?.[inspection.borrowed.indexOf(i)]
+      if (lamp && inspection.level > 0.5) {
+        light.position.set(inspection.origin[0] + lamp.at[0], lamp.at[1], inspection.origin[2] + lamp.at[2])
+        light.color.set(lamp.color ?? '#fff0dc')
+        light.distance = 34
+        light.intensity = lamp.power * (2 * inspection.level - 1)
+        return
+      }
+      light.position.set(f.at[0], f.at[1], f.at[2])
+      light.color.set(f.color)
+      light.distance = f.reach
+      light.intensity = f.power * state.floods * (lamp ? 1 - 2 * inspection.level : 1)
     })
     ambience.flare = state.flare
     ambience.floods = state.floods

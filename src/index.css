@@ -38,7 +38,7 @@ body {
   outline: none;
 }
 
-/* Labels on separated parts in the exploded compressor view */
+/* Labels on the parts of a unit that has been opened up */
 .part-label {
   display: flex;
   flex-direction: column;
@@ -108,6 +108,31 @@ body {
   top: var(--len);
 }
 
+.part-pin[data-dir='left'] .stem,
+.part-pin[data-dir='right'] .stem {
+  top: 0;
+  width: var(--len);
+  height: 1px;
+}
+
+.part-pin[data-dir='left'] .stem {
+  left: auto;
+  right: 0;
+}
+
+.part-pin[data-dir='left'] .part-label {
+  left: auto;
+  right: var(--len);
+  top: 0;
+  transform: translateY(-50%);
+}
+
+.part-pin[data-dir='right'] .part-label {
+  left: var(--len);
+  top: 0;
+  transform: translateY(-50%);
+}
+
 .part-label .pl-name {
   font-weight: 600;
 }
@@ -175,6 +200,44 @@ body {
   background: color-mix(in srgb, var(--ink) 38%, transparent);
   pointer-events: none;
   transition: height 0.28s ease;
+}
+
+.part-pin .pl-num {
+  display: none;
+}
+
+/* Where the inspector is a bottom sheet there is no room for labels: the parts carry numbers and the sheet lists them */
+@media (max-width: 900px) {
+  .part-pin::before,
+  .part-pin .stem,
+  .part-pin .part-label {
+    display: none;
+  }
+  .part-pin .pl-num {
+    position: absolute;
+    left: -11px;
+    top: -11px;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--surface);
+    box-shadow: 0 0 0 2px var(--surface);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .part-pin[data-state='warning'] .pl-num {
+    background: var(--warning);
+    color: var(--ink);
+  }
+  .part-pin[data-state='critical'] .pl-num {
+    background: var(--critical);
+    color: #fff;
+  }
 }
 
 /* On a phone the floating labels carry only status and tag until one is active */

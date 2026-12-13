@@ -2,36 +2,20 @@ import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { sim, fmt } from '../sim/engine'
+import { sim } from '../sim/engine'
 import { ASSETS } from '../sim/plant'
 import type { AssetDef, AssetId } from '../sim/types'
 import { useApp, useTick } from '../state/store'
 import { AssetLabel } from '../ui/AssetLabel'
 import { healthColor, thermalColor, thermalGlow } from './colors'
-import type { V3 } from './builder'
-import { FAN_X, FAN_Y, SHAFT_Y, buildStaticAsset, compressorTrain, fanRotor, isCompressor, type CompressorPart } from './equipment'
-import { MAT, isBody, makeThermalMaterial } from './materials'
-import { assetRoots } from './registry'
+import { buildAsset } from './equipment'
+import { isBody, makeThermalMaterial } from './materials'
+import type { Part } from './parts'
+import { assetParts, assetRoots } from './registry'
 
 /** Label elements and their world anchors, for the screen-space declutter pass. */
 const labelEls = new Map<AssetId, HTMLDivElement>()
 const labelAnchors = new Map<AssetId, THREE.Vector3>()
-
-/**
- * Where each separated compressor part is pinned (train-local, before the
- * explode offset) and which way its label hangs. Lengths are staggered so
- * neighbouring labels sit in different rows.
- */
-const MID = 4
-const PART_PIN: Record<string, { at: V3; dir: 'up' | 'down'; len: number }> = {
-  upper: { at: [MID, SHAFT_Y + 1.5, 0], dir: 'up', len: 26 },
-  rotor: { at: [MID, SHAFT_Y - 0.45, 0], dir: 'down', len: 106 },
-  lower: { at: [MID + 2.6, SHAFT_Y - 0.9, 0], dir: 'down', len: 150 },
-  sealDE: { at: [1.72, SHAFT_Y + 0.42, 0], dir: 'up', len: 58 },
-  sealNDE: { at: [6.28, SHAFT_Y + 0.42, 0], dir: 'up', len: 58 },
-  bearingDE: { at: [1.4, SHAFT_Y - 0.5, 0], dir: 'down', len: 34 },
-  bearingNDE: { at: [6.6, SHAFT_Y - 0.5, 0], dir: 'down', len: 34 },
-}
 
 const FLOW_BASE = new THREE.Color('#687588')
 const FLOW_IDLE = new THREE.Color('#2b3038')
@@ -46,16 +30,7 @@ function useLabelPortal() {
 function AssetNode({ def }: { def: AssetDef }) {
   const id = def.id
   const portal = useLabelPortal()
-  const built = useMemo(() => {
-    if (isCompressor(id)) {
-      const { base, parts } = compressorTrain(id === 'K-901' ? 'turbine' : 'motor')
-      const group = new THREE.Group()
-      group.add(base)
-      parts.forEach((p) => group.add(p.group))
-      return { group, parts }
-    }
-    return { group: buildStaticAsset(id), parts: [] as CompressorPart[] }
-  }, [id])
+  const built = useMemo(() => buildAsset(id), [id])
 
   const bounds = useMemo(() => {
     built.group.updateMatrixWorld(true)
@@ -76,9 +51,14 @@ function AssetNode({ def }: { def: AssetDef }) {
 
   useEffect(() => {
     assetRoots.set(id, built.group)
+    assetParts.set(
+      id,
+      built.parts.filter((p) => p.pin),
+    )
     labelAnchors.set(id, new THREE.Vector3(def.position[0] + bounds.center.x, def.height + 2.2, def.position[2] + bounds.center.z))
     return () => {
       assetRoots.delete(id)
+      assetParts.delete(id)
       labelAnchors.delete(id)
     }
   }, [id, built, bounds, def])
@@ -155,103 +135,77 @@ function AssetNode({ def }: { def: AssetDef }) {
           <AssetLabel id={id} />
         </div>
       </Html>
-      {id === 'E-201' && <Fans />}
-      {built.parts.length > 0 && <CompressorInternals id={id} parts={built.parts} />}
+      {built.parts.length > 0 && <Internals id={id} parts={built.parts} />}
     </group>
   )
 }
 
-/** The four air-cooler fans. A fan that has tripped in the simulation coasts to a stop. */
-function Fans() {
-  const rotors = useMemo(() => FAN_X.map(() => fanRotor()), [])
-  const speed = useRef([7, 7, 7, 7])
-  useFrame((_, dt) => {
-    rotors.forEach((r, i) => {
-      const target = sim.fans[i] ? (sim.fanBoost ? 10.5 : 7) : 0
-      speed.current[i] += (target - speed.current[i]) * Math.min(1, dt * 0.7)
-      r.rotation.y += speed.current[i] * dt
-    })
+/** The parts of an asset that move, fade or appear when it is opened up, and their labels. */
+function Internals({ id, parts }: { id: AssetId; parts: Part[] }) {
+  const active = useApp((s) => s.exploded && s.selected === id)
+  const portal = useLabelPortal()
+  const k = useRef(0)
+
+  useFrame(({ clock }, dt) => {
+    const { exploded, selected, mode } = useApp.getState()
+    const want = exploded && selected === id ? 1 : 0
+    k.current += (want - k.current) * (1 - Math.exp(-dt * 4.2))
+    if (Math.abs(want - k.current) < 0.002) k.current = want
+    const e = k.current
+    for (const p of parts) {
+      p.group.position.set(p.home[0] + p.explode[0] * e, p.home[1] + p.explode[1] * e, p.home[2] + p.explode[2] * e)
+      if (p.face !== undefined) p.group.rotation.y = p.face * THREE.MathUtils.smootherstep(e, 0.25, 1)
+      if (p.spin) {
+        const rate = p.spin.rate(e, dt)
+        if (rate) p.group.rotation[p.spin.axis] += rate * dt
+      }
+      if (p.fade !== undefined) {
+        const opacity = 1 - (1 - p.fade) * THREE.MathUtils.smoothstep(e, 0, 1)
+        for (const m of p.fadeMats) {
+          m.opacity = opacity
+          m.transparent = opacity < 0.999
+          m.depthWrite = opacity > 0.5
+        }
+        // Outside the physical view the part wears a shared material, which cannot fade: it steps out instead.
+        p.group.visible = mode === 'physical' ? opacity > 0.012 : e < 0.5 || p.fade > 0.5
+      } else if (p.inner) p.group.visible = e > 0.004
+      p.tick?.(e, dt, clock.elapsedTime)
+    }
   })
+
+  if (!active) return null
+  const pinned = parts.filter((p) => p.pin)
   return (
     <>
-      {rotors.map((r, i) => (
-        <primitive key={i} object={r} position={[FAN_X[i], FAN_Y, 0]} />
+      {pinned.map((p, i) => (
+        <Html key={p.key} position={[p.pin!.at[0] + p.explode[0], p.pin!.at[1] + p.explode[1], p.pin!.at[2] + p.explode[2]]} portal={portal} zIndexRange={[39, 31]}>
+          <PartPin part={p} n={i + 1} />
+        </Html>
       ))}
     </>
   )
 }
 
-/** Casing internals of a compressor train: they separate in the exploded view. */
-function CompressorInternals({ id, parts }: { id: AssetId; parts: CompressorPart[] }) {
-  const active = useApp((s) => s.exploded && s.selected === id)
-  const portal = useLabelPortal()
-  const k = useRef(0)
-  const hot = useMemo(() => {
-    const m = MAT.dark.clone()
-    m.userData.body = true
-    return m
-  }, [])
-
-  useLayoutEffect(() => {
-    // The drive-end bearing gets its own material so that it can glow as it overheats.
-    const bearing = parts.find((p) => p.key === 'bearingDE')
-    bearing?.group.traverse((o) => {
-      const mesh = o as THREE.Mesh
-      if (mesh.isMesh && mesh.material === MAT.dark) {
-        mesh.material = hot
-        mesh.userData.base = hot
-        mesh.userData.keep = true
-      }
-    })
-  }, [parts, hot])
-
-  useFrame(({ clock }, dt) => {
-    k.current += ((active ? 1 : 0) - k.current) * (1 - Math.exp(-dt * 4.2))
-    const e = k.current
-    const running = sim.assets[id].running
-    for (const p of parts) {
-      p.group.position.set(p.home[0] + p.explode[0] * e, p.home[1] + p.explode[1] * e, p.home[2] + p.explode[2] * e)
-      if (p.spin && e > 0.02 && running) p.group.rotation.x += dt * 2.6
-    }
-    const heat = THREE.MathUtils.clamp((sim.value(id, 'brgT') - 76) / 26, 0, 1)
-    const pulse = 0.75 + 0.25 * Math.sin(clock.elapsedTime * 5)
-    hot.emissive.setRGB(2.4 * heat * pulse, 0.32 * heat * pulse, 0.08 * heat * pulse)
-  })
-
-  if (!active) return null
-  return (
-    <>
-      {parts.map((p) => {
-        const pin = PART_PIN[p.key] ?? { at: p.anchor, dir: 'up' as const, len: 30 }
-        return (
-          <Html key={p.key} position={[pin.at[0] + p.explode[0], pin.at[1] + p.explode[1], pin.at[2] + p.explode[2]]} portal={portal} zIndexRange={[39, 31]}>
-            <div className="part-pin" data-dir={pin.dir} style={{ '--len': `${pin.len}px` } as React.CSSProperties}>
-              <span className="stem" />
-              <PartLabel id={id} part={p} />
-            </div>
-          </Html>
-        )
-      })}
-    </>
-  )
-}
-
-function PartLabel({ id, part }: { id: AssetId; part: CompressorPart }) {
+/** A wide screen shows the label on a stem. A narrow one shows a numbered marker, and the inspector lists the parts. */
+function PartPin({ part, n }: { part: Part; n: number }) {
   useTick()
-  const live = part.key === 'bearingDE'
-  const temp = sim.value(id, 'brgT')
-  const vib = sim.value(id, 'vib')
-  const state = !live ? 'normal' : temp >= 105 || vib >= 7.1 ? 'critical' : temp >= 90 || vib >= 4.5 ? 'critical' : temp >= 78 || vib >= 3.2 ? 'warning' : 'normal'
+  const pin = part.pin!
+  const live = part.live?.() ?? null
+  const state = live?.state ?? 'normal'
   return (
-    <div className="part-label" data-state={state}>
-      <span className="pl-name">{part.label}</span>
-      <span className="pl-note">{part.note}</span>
-      {live && (
-        <span className="pl-live">
-          <span className="pl-dot" />
-          {fmt(temp, 0)} °C · {fmt(vib, 1)} mm/s
-        </span>
-      )}
+    <div className="part-pin" data-dir={pin.dir} data-state={state} style={{ '--len': `${pin.len}px` } as React.CSSProperties}>
+      <span className="stem" />
+      <span className="pl-num">{n}</span>
+      <div className="part-label" data-state={state}>
+        <span className="pl-name">{part.label}</span>
+        {part.note && <span className="pl-note">{part.note}</span>}
+        {live && (
+          <span className="pl-live">
+            <span className="pl-dot" />
+            {live.text}
+          </span>
+        )}
+      </div>
     </div>
   )
 }

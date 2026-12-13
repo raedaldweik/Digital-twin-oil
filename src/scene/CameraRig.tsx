@@ -3,9 +3,9 @@ import { useFrame, useThree } from '@react-three/fiber'
 import type CameraControlsImpl from 'camera-controls'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import { OPEN_VIEWS } from '../sim/explode'
 import { ASSET_BY_ID } from '../sim/plant'
 import { useApp } from '../state/store'
-import { isCompressor } from './equipment'
 import { assetRoots } from './registry'
 
 const DEG = Math.PI / 180
@@ -22,7 +22,7 @@ function orbit(target: readonly [number, number, number], az: number, el: number
 
 /**
  * Drives the camera: an opening glide into the overview, a fly-to on selection,
- * a close-up for the exploded compressor, and a horizontal view shift so that
+ * a close-up for an asset that has been opened up, and a horizontal view shift so that
  * the subject stays centred in the part of the screen the panels leave free.
  */
 export function CameraRig() {
@@ -33,6 +33,7 @@ export function CameraRig() {
   const exploded = useApp((s) => s.exploded)
   const railOpen = useApp((s) => s.railOpen)
   const panelOpen = useApp((s) => s.selected !== null || s.copilot !== null)
+  const opened = useApp((s) => s.exploded && s.selected !== null && s.copilot === null)
   const markUserMoved = useApp((s) => s.markUserMoved)
 
   const wide = size.width >= 900
@@ -40,8 +41,9 @@ export function CameraRig() {
   const right = wide && panelOpen ? PANEL : 0
   const freeAspect = Math.max(0.35, (size.width - left - right) / size.height)
   // On a narrow screen the bars stack at the top and the inspector is a bottom sheet.
-  const top = wide ? 0 : 176
-  const bottom = wide ? 0 : panelOpen ? size.height * 0.55 : 76
+  // An opened unit gets more of it: the figures bar goes and the sheet shrinks to the list of parts.
+  const top = wide ? 0 : opened ? 116 : 176
+  const bottom = wide ? 0 : opened ? size.height * 0.46 : panelOpen ? size.height * 0.55 : 76
   const freeV = Math.max(0.15, (size.height - top - bottom) / size.height)
   const fitV = wide ? 0.62 : 0.85 * freeV
 
@@ -77,10 +79,13 @@ export function CameraRig() {
       const def = ASSET_BY_ID[selected]
       const [x, , z] = def.position
       const az = def.view.az * DEG
-      if (exploded && isCompressor(selected)) {
-        const target = [x + 4, 3.5, z] as const
-        const dist = Math.max(17, 4.5 / (0.74 * tanHalf * freeAspect), 3.4 / (fitV * tanHalf))
-        const pos = orbit(target, az, 15 * DEG, dist)
+      const open = exploded ? OPEN_VIEWS[selected] : undefined
+      if (open) {
+        const target = [x + open.target[0], open.target[1], z + open.target[2]] as const
+        // The side margins are there for the labels. A narrow screen shows numbered markers instead, so it can come closer.
+        const room = wide ? 1 : 0.78
+        const dist = Math.max(open.min, (open.halfW * room) / (0.74 * tanHalf * freeAspect), open.halfH / ((wide ? fitV : fitV * 0.72) * tanHalf))
+        const pos = orbit(target, (open.az ?? def.view.az) * DEG, open.el * DEG, dist)
         c.smoothTime = 0.55
         void c.setLookAt(pos[0], pos[1], pos[2], target[0], target[1], target[2], true)
       } else {

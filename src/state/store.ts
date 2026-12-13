@@ -12,8 +12,10 @@ export interface AppState {
   daylight: Daylight
   selected: AssetId | null
   hovered: AssetId | null
-  /** Exploded view of the selected compressor train. */
+  /** The selected asset is opened up: exploded, or cut away. */
   exploded: boolean
+  /** Whether the asset list was open before a unit was opened up. It makes room, and comes back afterwards. */
+  railBefore: boolean | null
   /** Open copilot investigation, or null when the panel is closed. */
   copilot: CopilotTopic | null
   /** Bumped whenever a new investigation is requested, to restart playback. */
@@ -72,6 +74,7 @@ export const useApp = create<AppState>((set, get) => ({
   selected: null,
   hovered: null,
   exploded: false,
+  railBefore: null,
   copilot: null,
   copilotRun: 0,
   speed: 1,
@@ -84,11 +87,15 @@ export const useApp = create<AppState>((set, get) => ({
 
   setMode: (mode) => set({ mode }),
   setDaylight: (daylight) => set({ daylight }),
-  select: (id) => set((s) => ({ selected: id, exploded: id === s.selected ? s.exploded : false, userMoved: true })),
+  select: (id) => set((s) => ({ selected: id, userMoved: true, ...(id === s.selected || !s.exploded ? {} : { exploded: false, railOpen: s.railBefore ?? s.railOpen, railBefore: null }) })),
   hover: (id) => {
     if (get().hovered !== id) set({ hovered: id })
   },
-  setExploded: (on) => set({ exploded: on }),
+  setExploded: (on) =>
+    set((s) => {
+      if (on === s.exploded) return {}
+      return on ? { exploded: true, railBefore: s.railOpen, railOpen: false } : { exploded: false, railOpen: s.railBefore ?? s.railOpen, railBefore: null }
+    }),
   openCopilot: (topic) => set((s) => ({ copilot: topic, copilotRun: s.copilotRun + 1 })),
   closeCopilot: () => set({ copilot: null }),
   setSpeed: (speed) => set({ speed, paused: false }),

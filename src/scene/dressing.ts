@@ -395,7 +395,12 @@ function padFurniture(b: Builder) {
     const inset = 0.55
     for (const sx of [-1, 1])
       for (const sz of [-1, 1]) stanchion(b, [cx + sx * (w / 2 - inset), 0.06, cz + sz * (d / 2 - inset)], Math.atan2(sz, -sx), 5)
-    for (let x = p.x0 + 14; x < p.x1 - 10; x += 14) for (const sz of [-1, 1]) stanchion(b, [x + 0.7, 0.06, cz + sz * (d / 2 - inset)], sz > 0 ? Math.PI / 2 : -Math.PI / 2, 5)
+    for (let x = p.x0 + 14; x < p.x1 - 10; x += 14)
+      for (const sz of [-1, 1]) {
+        // One place is left empty: it stands in the line of sight into the opened expander.
+        if (n === 5 && x === 50 && sz < 0) continue
+        stanchion(b, [x + 0.7, 0.06, cz + sz * (d / 2 - inset)], sz > 0 ? Math.PI / 2 : -Math.PI / 2, 5)
+      }
     // Safety gear on the side away from the rack
     const far = p.rack === 1 ? p.z0 : p.z1
     const out = p.rack === 1 ? -1 : 1
@@ -855,7 +860,7 @@ export function dressSite(b: Builder, rack: RackSpec) {
  * `bearing` is the side the pipe bank runs up, a multiple of 90° measured
  * from +X toward +Z; `shift` slides the bank sideways along the shell.
  */
-export function dressColumn(b: Builder, opts: { y0: number; y1: number; r: number; rMax: number; top: number; bearing: number; shift?: number }) {
+export function dressColumn(b: Builder, opts: { y0: number; y1: number; r: number; rMax: number; top: number; bearing: number; shift?: number; clear?: [number, number] }) {
   const { y0, y1, r, rMax, top, bearing } = opts
   const shift = opts.shift ?? 0
   const c = Math.round(Math.cos(bearing))
@@ -886,7 +891,13 @@ export function dressColumn(b: Builder, opts: { y0: number; y1: number; r: numbe
   for (const y of [y0 + 1.0, y0 + 3.0]) b.box(0.2, 0.26, 0.2, 'blue', [bx[0] - Math.sin(q) * 0.18, y, bx[2] + Math.cos(q) * 0.18])
   // Thermowells and pressure tappings up the shell
   for (let y = y0 + 4.2, k = 0; y < y1 - 1; y += 5.2, k++) {
-    const a = q + Math.PI + (k % 2 ? 0.5 : -0.4)
+    let a = q + Math.PI + (k % 2 ? 0.5 : -0.4)
+    // Kept off the piece of shell that comes away in the cut-away view
+    if (opts.clear) {
+      const mid = (opts.clear[0] + opts.clear[1]) / 2
+      const off = Math.atan2(Math.sin(a - mid), Math.cos(a - mid))
+      if (Math.abs(off) < (opts.clear[1] - opts.clear[0]) / 2 + 0.1) a += Math.PI
+    }
     b.rod(at(a, r - 0.05, y), at(a, r + 0.3, y), 0.03, 'steel', 6)
     b.cyl(0.07, 0.12, 'blue', at(a, r + 0.36, y + 0.04), { seg: 8 })
   }
