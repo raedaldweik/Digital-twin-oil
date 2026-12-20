@@ -1,0 +1,249 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #e9dcc3;
+  font-family: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #e9dcc3;
+  transition: background-color 0.5s ease;
+}
+
+.app[data-theme='dark'] {
+  background: #0b0d12;
+}
+
+.app canvas {
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+/* Labels on the parts of a unit that has been opened up */
+.part-label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--glass-strong);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A separated part: a dot on the part, a stem, and the label at the end of it */
+.part-pin {
+  position: relative;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.part-pin::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.part-pin .stem {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: var(--len);
+  background: color-mix(in srgb, var(--ink) 55%, transparent);
+}
+
+.part-pin[data-dir='up'] .stem {
+  bottom: 0;
+}
+
+.part-pin[data-dir='down'] .stem {
+  top: 0;
+}
+
+.part-pin .part-label {
+  position: absolute;
+  left: 0;
+  transform: translateX(-50%);
+}
+
+.part-pin[data-dir='up'] .part-label {
+  bottom: var(--len);
+}
+
+.part-pin[data-dir='down'] .part-label {
+  top: var(--len);
+}
+
+.part-pin[data-dir='left'] .stem,
+.part-pin[data-dir='right'] .stem {
+  top: 0;
+  width: var(--len);
+  height: 1px;
+}
+
+.part-pin[data-dir='left'] .stem {
+  left: auto;
+  right: 0;
+}
+
+.part-pin[data-dir='left'] .part-label {
+  left: auto;
+  right: var(--len);
+  top: 0;
+  transform: translateY(-50%);
+}
+
+.part-pin[data-dir='right'] .part-label {
+  left: var(--len);
+  top: 0;
+  transform: translateY(-50%);
+}
+
+.part-label .pl-name {
+  font-weight: 600;
+}
+
+.part-label .pl-note {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.part-label .pl-live {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.part-label .pl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--good);
+  flex: none;
+}
+
+.part-label[data-state='warning'] .pl-dot {
+  background: var(--warning);
+}
+
+.part-label[data-state='critical'] .pl-dot {
+  background: var(--critical);
+}
+
+.part-label[data-state='critical'] {
+  border-color: var(--critical);
+}
+
+.scene-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 15px;
+  color: #4a4034;
+}
+
+/* Floating asset labels: lifted on a stem when they would cover a neighbour */
+.label-wrap {
+  position: relative;
+  transform: translateY(calc(var(--lift, 0px) * -1));
+  transition: transform 0.28s ease;
+}
+
+.label-wrap::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: max(0px, calc(var(--lift, 0px) - 12px));
+  background: color-mix(in srgb, var(--ink) 38%, transparent);
+  pointer-events: none;
+  transition: height 0.28s ease;
+}
+
+.part-pin .pl-num {
+  display: none;
+}
+
+/* Where the inspector is a bottom sheet there is no room for labels: the parts carry numbers and the sheet lists them */
+@media (max-width: 900px) {
+  .part-pin::before,
+  .part-pin .stem,
+  .part-pin .part-label {
+    display: none;
+  }
+  .part-pin .pl-num {
+    position: absolute;
+    left: -11px;
+    top: -11px;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--surface);
+    box-shadow: 0 0 0 2px var(--surface);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .part-pin[data-state='warning'] .pl-num {
+    background: var(--warning);
+    color: var(--ink);
+  }
+  .part-pin[data-state='critical'] .pl-num {
+    background: var(--critical);
+    color: #fff;
+  }
+}
+
+/* On a phone the floating labels carry only status and tag until one is active */
+@media (max-width: 700px) {
+  .asset-label:not(.active) .val,
+  .asset-label:not(.active) .rul {
+    display: none;
+  }
+}
