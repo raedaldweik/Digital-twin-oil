@@ -47,7 +47,7 @@ function ThermalLegend() {
 const DAYLIGHTS: { id: Daylight; label: string; icon: typeof IconSun }[] = [
   { id: 'day', label: 'Day', icon: IconSun },
   { id: 'golden', label: 'Golden hour', icon: IconSunset },
-  { id: 'night', label: 'Night', icon: IconMoon },
+  { id: 'night', label: 'Dusk', icon: IconMoon },
 ]
 
 /** Time-of-day switch. It takes the legend's place in the physical view, which needs no legend. */

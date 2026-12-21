@@ -70,7 +70,7 @@ function snapshot() {
 
 export const useApp = create<AppState>((set, get) => ({
   mode: 'physical',
-  daylight: 'golden',
+  daylight: 'night',
   selected: null,
   hovered: null,
   exploded: false,

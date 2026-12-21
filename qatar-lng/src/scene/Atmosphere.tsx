@@ -19,6 +19,10 @@ interface Look {
   sunI: number
   /** Sun (or moon) elevation in degrees. */
   elevation: number
+  /** Compass bearing of the sun, in degrees clockwise from north. North is up the site plan, away from the sea. */
+  bearing: number
+  /** The last of the day along the western horizon (0 to 1). */
+  dusk: number
   /** Camera exposure for this look. */
   exposure: number
   hemiSky: string
@@ -44,22 +48,22 @@ interface Look {
   weather: number
 }
 
-const DIAGRAM = { elevation: 48.5, exposure: 1, env: 'day' as EnvKey, stars: 0, cloud: '#000000', cloudAmt: 0, lamps: 0, windows: 0, floods: 0, weather: 0 }
+const DIAGRAM = { elevation: 48.5, bearing: 234, dusk: 0, exposure: 1, env: 'day' as EnvKey, stars: 0, cloud: '#000000', cloudAmt: 0, lamps: 0, windows: 0, floods: 0, weather: 0 }
 
 const LOOKS: Record<LookKey, Look> = {
   day: {
-    zenith: '#3f78c2', horizon: '#d3dfe9', sun: '#fff6ea', sunI: 9.5, elevation: 48.5, exposure: 0.62,
+    zenith: '#3f78c2', horizon: '#a8c0da', sun: '#fff6ea', sunI: 9.5, elevation: 48.5, bearing: 234, dusk: 0, exposure: 0.42,
     hemiSky: '#bcd3f2', hemiGround: '#e2c79a', hemiI: 1.5, env: 'day', envI: 0.46, glow: 1, fogNear: 170, fogFar: 4300,
     stars: 0, cloud: '#ffffff', cloudAmt: 0.6, lamps: 0, windows: 0, floods: 0, flare: 0.07, weather: 1,
   },
   golden: {
-    zenith: '#4f6fb0', horizon: '#f6cfa0', sun: '#ffc288', sunI: 11.5, elevation: 17, exposure: 0.88,
+    zenith: '#4f6fb0', horizon: '#f6cfa0', sun: '#ffc288', sunI: 11.5, elevation: 13, bearing: 268, dusk: 0, exposure: 0.88,
     hemiSky: '#aebbd8', hemiGround: '#d2a878', hemiI: 1.5, env: 'golden', envI: 0.65, glow: 1.3, fogNear: 170, fogFar: 4300,
     stars: 0, cloud: '#ffdcb8', cloudAmt: 0.8, lamps: 1.5, windows: 0.55, floods: 0.1, flare: 0.3, weather: 1,
   },
   night: {
-    zenith: '#04070e', horizon: '#0f1929', sun: '#a9bde8', sunI: 1.0, elevation: 56, exposure: 1,
-    hemiSky: '#2c3a59', hemiGround: '#18130f', hemiI: 0.8, env: 'night', envI: 1, glow: 0.5, fogNear: 450, fogFar: 3300,
+    zenith: '#04070e', horizon: '#0f1929', sun: '#a9bde8', sunI: 0.75, elevation: 56, bearing: 234, dusk: 1, exposure: 1,
+    hemiSky: '#2c3a59', hemiGround: '#18130f', hemiI: 0.65, env: 'night', envI: 1, glow: 0.5, fogNear: 450, fogFar: 3300,
     stars: 1, cloud: '#1c2942', cloudAmt: 0.55, lamps: 6.5, windows: 2.6, floods: 1, flare: 0.7, weather: 1,
   },
   health: { ...DIAGRAM, zenith: '#e3ded4', horizon: '#eee9de', sun: '#ffffff', sunI: 2.7, hemiSky: '#f4f1ea', hemiGround: '#ddd6c8', hemiI: 1.0, envI: 0.5, glow: 0, fogNear: 900, fogFar: 4200, flare: 0.07 },
@@ -69,8 +73,19 @@ const LOOKS: Record<LookKey, Look> = {
 
 const LOOK_KEYS = Object.keys(LOOKS) as LookKey[]
 
-/** The sun keeps one compass bearing and only changes height. It sits to the camera's left, so shadows rake across the site. */
-const SUN_AZIMUTH = new THREE.Vector2(-150, 110).normalize()
+// Development only: `?look=golden.bearing:275,golden.sunI:12` tries a lighting value without an edit. Colours are given as `hffc288`.
+if (import.meta.env.DEV) {
+  const tweak = new URLSearchParams(window.location.search).get('look')
+  for (const part of tweak ? tweak.split(',') : []) {
+    const [path, v] = part.split(':')
+    const [key, field] = path.split('.')
+    const look = LOOKS[key as LookKey] as unknown as Record<string, number | string>
+    if (look && field in look) look[field] = v.startsWith('h') ? `#${v.slice(1)}` : Number(v)
+  }
+}
+
+/** Where the sky is still light after sunset. */
+const WEST = new THREE.Vector3(Math.sin(THREE.MathUtils.degToRad(285)), 0, -Math.cos(THREE.MathUtils.degToRad(285)))
 const SUN_DISTANCE = 460
 const SUN_TARGET = new THREE.Vector3(100, 0, 134)
 const UP = new THREE.Vector3(0, 1, 0)
@@ -89,9 +104,10 @@ const _right = new THREE.Vector3()
 const _up = new THREE.Vector3()
 const _weights = new THREE.Vector3()
 
-function sunDirection(elevation: number) {
+function sunDirection(elevation: number, bearing: number) {
   const el = THREE.MathUtils.degToRad(elevation)
-  return new THREE.Vector3(SUN_AZIMUTH.x * Math.cos(el), Math.sin(el), SUN_AZIMUTH.y * Math.cos(el))
+  const b = THREE.MathUtils.degToRad(bearing)
+  return new THREE.Vector3(Math.sin(b) * Math.cos(el), Math.sin(el), -Math.cos(b) * Math.cos(el))
 }
 
 /** Lighting state that other parts of the scene follow: flame glow, beacons, smoke. Updated every frame. */
@@ -151,6 +167,8 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uSunDir;
   uniform float uGlow;
+  uniform float uDusk;
+  uniform vec3 uWest;
   uniform float uStars;
   uniform vec3 uCloud;
   uniform float uCloudAmt;
@@ -206,7 +224,7 @@ const SKY_FRAGMENT = /* glsl */ `
     if (photo > 0.001) {
       vec2 suv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 1.0 - acos(clamp(d.y, -1.0, 1.0)) / uSkySpan);
       vec3 pic = vec3(0.0);
-      if (uSkyW.x > 0.001) pic += texture2D(uSkyDay, suv).rgb * 1.5 * uSkyW.x;
+      if (uSkyW.x > 0.001) pic += texture2D(uSkyDay, suv).rgb * 1.0 * uSkyW.x;
       if (uSkyW.y > 0.001) pic += texture2D(uSkyGolden, suv).rgb * vec3(1.5, 1.4, 1.3) * uSkyW.y;
       if (uSkyW.z > 0.001) {
         // A long exposure, brought back down to what the eye sees: dark and cold, with the band of the galaxy and the glow of distant sites. The stars are drawn over it.
@@ -218,6 +236,17 @@ const SKY_FRAGMENT = /* glsl */ `
       pic = mix(pic, uHorizon * photo, smoothstep(0.07, -0.01, d.y) * 0.85);
       col = col * (1.0 - photo) + pic;
       c *= 1.0 - photo;
+    }
+
+    // After sunset the west keeps its light for an hour: ember at the horizon, rose above it, then a clear green-blue that fades into the night.
+    if (uDusk > 0.001) {
+      float west = dot(normalize(d.xz + 1e-5), uWest.xz) * 0.5 + 0.5;
+      float up = max(d.y, 0.0);
+      float arc = pow(west, 3.0);
+      vec3 ember = mix(vec3(1.0, 0.36, 0.1), vec3(0.62, 0.2, 0.3), smoothstep(0.0, 0.13, up));
+      vec3 lit = ember * exp(-up * 11.0) * (0.12 + 0.88 * arc) * 0.85;
+      lit += vec3(0.04, 0.2, 0.3) * exp(-up * 3.6) * (0.25 + 0.75 * pow(west, 1.5)) * smoothstep(0.02, 0.2, up + 0.06);
+      col += lit * uDusk * (1.0 - 0.6 * c);
     }
 
     // Stars.
@@ -256,7 +285,7 @@ export function Atmosphere() {
         hemiSky: new THREE.Color(l.hemiSky),
         hemiGround: new THREE.Color(l.hemiGround),
         cloud: new THREE.Color(l.cloud),
-        dir: sunDirection(l.elevation),
+        dir: sunDirection(l.elevation, l.bearing),
       }
     }
     return out
@@ -285,6 +314,8 @@ export function Atmosphere() {
         uSun: { value: looks[key].sun.clone() },
         uSunDir: { value: looks[key].dir.clone() },
         uGlow: { value: l.glow },
+        uDusk: { value: l.dusk },
+        uWest: { value: WEST },
         uStars: { value: l.stars },
         uCloud: { value: looks[key].cloud.clone() },
         uCloudAmt: { value: l.cloudAmt },
@@ -367,6 +398,7 @@ export function Atmosphere() {
     u.uCloud.value.lerp(c.cloud, a)
     u.uGlow.value += (target.glow - u.uGlow.value) * a
     u.uStars.value += (target.stars - u.uStars.value) * a
+    u.uDusk.value += (target.dusk - u.uDusk.value) * a
     u.uCloudAmt.value += (target.cloudAmt - u.uCloudAmt.value) * a
     u.uTime.value = clock.elapsedTime
     _weights.set(key === 'day' && photos.day ? 1 : 0, key === 'golden' && photos.golden ? 1 : 0, key === 'night' && photos.night ? 1 : 0)

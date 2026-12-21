@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { ViewMode } from '../sim/types'
 import { detailTexture } from './detail'
+import { LAMPLIGHT, LAMP_FRAGMENT, LAMP_PARS_FRAGMENT, LAMP_PARS_VERTEX, LAMP_VERTEX } from './lampLight'
 import { SCANS, SCAN_MEAN, type ScanKey } from './textures'
 
 /**
@@ -27,7 +28,7 @@ interface Spec {
   emissive?: string
 }
 
-export type Weather = 'paint' | 'fresh' | 'clad' | 'panel' | 'roof' | 'concrete' | 'road' | 'sand' | 'grating' | 'media' | 'balls' | 'pack'
+export type Weather = 'paint' | 'fresh' | 'clad' | 'panel' | 'roof' | 'concrete' | 'tank' | 'road' | 'sand' | 'grating' | 'media' | 'balls' | 'pack'
 
 /**
  * Surface wear. Flat colours read as a model; a real plant is sun-bleached,
@@ -244,6 +245,16 @@ const WX_CONCRETE = /* glsl */ `
   normal = wxBump(normal, -wxJoint * 0.012 * uWeather, faceDirection);
 `
 
+// A tank wall is cast in lifts, one ring on top of the last. Every joint between two pours shows, and no two pours are quite the same grey.
+const WX_LIFTS = /* glsl */ `
+  float wxLy = vWxPos.y / 3.7;
+  float wxLw = fwidth(wxLy);
+  float wxLift = (1.0 - smoothstep(0.0, max(wxLw * 1.5, 0.014), abs(fract(wxLy + 0.5) - 0.5))) * clamp(1.0 - wxLw * 4.0, 0.0, 1.0) * (1.0 - wxUp);
+  float wxPour = wxHash(vec2(floor(wxLy), 3.0)) - 0.5;
+  diffuseColor.rgb *= 1.0 - uWeather * (0.2 * wxLift + 0.08 * wxPour * (1.0 - wxUp));
+  normal = wxBump(normal, -wxLift * 0.01 * uWeather, faceDirection);
+`
+
 // Asphalt and road paint. Two laps of the scan at different sizes and angles are traded against each other, so its long cracks never line up.
 const WX_ROAD = /* glsl */ `
   vec2 wxP = vWxPos.xz;
@@ -267,23 +278,23 @@ const WX_ROAD = /* glsl */ `
   normal = wxToView(normalize(vec3(wxTn.x, 1.0, wxTn.y)), 1.0);
 `
 
-// The ground: scanned wind-rippled sand outside the fence, at two sizes so that it reads from the air and at your feet; scanned gravelly fill inside it.
+// The ground. Outside the fence, open desert as it looks from the air: pale sand laid out in long wind streaks, greyer gravel
+// flats, and ripples a hand's breadth apart that only show from close by. Inside it, scanned gravelly fill.
 const WX_SAND = /* glsl */ `
   vec2 wxP = vWxPos.xz;
   vec4 wxL = texture2D(uDetail, wxP * 0.0031);
   vec4 wxM = texture2D(uDetail, wxP * 0.043);
+  // Along the wind and across it.
+  // The streaks wander: a slow noise bends them, so that no two run alike and nothing repeats.
+  vec2 wxWd = vec2(dot(wxP, vec2(0.906, 0.423)), dot(wxP, vec2(-0.423, 0.906))) + (wxL.rg - 0.5) * 260.0;
+  vec4 wxSt = texture2D(uDetail, wxWd * vec2(0.00047, 0.0027));
+  vec4 wxSu = texture2D(uDetail, vec2(wxWd.x * 0.966 - wxWd.y * 0.259, wxWd.y * 0.966 + wxWd.x * 0.259) * vec2(0.0013, 0.0071) + 0.37);
   // Graded fill covers the whole fenced terminal, from the inlet end to the shore.
   float wxSite = 1.0 - smoothstep(0.0, 18.0, max(abs(wxP.x - 71.0) - 216.0, abs(wxP.y - 64.5) - 158.0));
-  vec2 wxPa = wxP * 0.083;
-  vec2 wxPb = vec2(wxP.x * 0.94 - wxP.y * 0.342, wxP.y * 0.94 + wxP.x * 0.342) * 0.0117;
+  // Seen from any distance the ripples average away, as they do in life: big ripples are what make a model look like a model.
+  vec2 wxPa = wxP * 0.26;
   vec3 wxDa = texture2D(uDuneA, wxPa).rgb / ${lum(SCAN_MEAN.dune.rgb)};
-  // The broad lap is laid twice, at different sizes and angles, and the two are traded by a slow noise so that no ripple field repeats.
-  vec2 wxPc = vec2(wxP.x * 0.848 + wxP.y * 0.53, wxP.y * 0.848 - wxP.x * 0.53) * 0.0079 + 0.43;
-  float wxKd = smoothstep(0.38, 0.62, wxL.b * 0.6 + wxM.b * 0.4);
-  vec3 wxDb = mix(texture2D(uDuneA, wxPb).rgb, texture2D(uDuneA, wxPc).rgb, wxKd) / ${lum(SCAN_MEAN.dune.rgb)};
-  vec2 wxDb2 = texture2D(uDuneN, wxPb).xy * 2.0 - 1.0;
-  vec2 wxDc2 = texture2D(uDuneN, wxPc).xy * 2.0 - 1.0;
-  vec2 wxDn = (texture2D(uDuneN, wxPa).xy * 2.0 - 1.0) * 0.8 + mix(vec2(wxDb2.x * 0.94 + wxDb2.y * 0.342, wxDb2.y * 0.94 - wxDb2.x * 0.342), vec2(wxDc2.x * 0.848 - wxDc2.y * 0.53, wxDc2.y * 0.848 + wxDc2.x * 0.53), wxKd) * 1.3;
+  vec2 wxDn = (texture2D(uDuneN, wxPa).xy * 2.0 - 1.0) * 0.8;
   vec2 wxPf = wxP * 0.31;
   vec2 wxPg = vec2(wxP.x * 0.766 + wxP.y * 0.643, wxP.y * 0.766 - wxP.x * 0.643) * 0.083 + 0.21;
   float wxK = smoothstep(0.35, 0.65, wxM.r);
@@ -291,17 +302,22 @@ const WX_SAND = /* glsl */ `
   vec2 wxF1 = texture2D(uFillN, wxPf).xy * 2.0 - 1.0;
   vec2 wxF2 = texture2D(uFillN, wxPg).xy * 2.0 - 1.0;
   vec2 wxFn = mix(wxF1, vec2(wxF2.x * 0.766 - wxF2.y * 0.643, wxF2.x * 0.643 + wxF2.y * 0.766), wxK);
-  // Dunes keep the sand colour; the scan only shades it.
-  float wxDune = clamp(dot(wxDa, vec3(0.3333)), 0.6, 1.4) * clamp(dot(wxDb, vec3(0.3333)), 0.7, 1.3);
-  vec3 wxSandCol = diffuseColor.rgb * (1.0 + uWeather * ((wxL.g - 0.5) * 0.22 + (wxM.g - 0.5) * 0.1)) * mix(1.0, wxDune, uWeather);
-  // Graded fill is greyer than the dunes, and darker where traffic and spills have worked into it.
+  // The sand keeps its colour; the scan only shades it.
+  float wxDune = clamp(dot(wxDa, vec3(0.3333)), 0.6, 1.4);
+  float wxTone = (wxL.g - 0.5) * 0.16 + (wxSt.r - 0.5) * 0.16 + (wxSu.g - 0.5) * 0.07 + (wxM.g - 0.5) * 0.05;
+  vec3 wxSandCol = diffuseColor.rgb * (1.0 + uWeather * wxTone) * mix(1.0, wxDune, uWeather);
+  // Where the wind has stripped the sand a grey gravel pavement is left.
+  float wxGravel = smoothstep(0.46, 0.74, wxL.b * 0.55 + wxSt.b * 0.45) * uWeather;
+  wxSandCol = mix(wxSandCol, vec3(dot(wxSandCol, vec3(0.3333))) * vec3(0.98, 0.955, 0.91) * 0.88, wxGravel * 0.6);
+  // Graded fill is greyer than the desert, and darker where traffic and spills have worked into it.
   float wxFl = clamp(dot(wxFa, vec3(0.3333)), 0.45, 1.6);
   vec3 wxFillCol = vec3(dot(diffuseColor.rgb, vec3(0.3333))) * vec3(1.0, 0.972, 0.915) * 0.86 * mix(vec3(1.0), mix(vec3(wxFl), clamp(wxFa, 0.3, 1.8), 0.05), uWeather);
   wxFillCol *= 1.0 - uWeather * 0.2 * smoothstep(0.42, 0.75, wxM.g * 0.55 + wxL.r * 0.45);
   diffuseColor.rgb = mix(wxSandCol, wxFillCol, wxSite * mix(0.6, 1.0, uWeather));
-  vec2 wxTn = mix(wxDn, wxFn * 1.1, wxSite) * uWeather;
+  vec2 wxTn = mix(wxDn * (1.0 - 0.6 * wxGravel), wxFn * 1.1, wxSite) * uWeather;
   normal = wxToView(normalize(vec3(wxTn.x, 1.0, wxTn.y)), 1.0);
-  float wxH = (wxM.g * 0.3 + wxL.g * 1.8) * (1.0 - wxSite) * uWeather;
+  // Low swells and drifts, a metre or two high over hundreds of metres.
+  float wxH = (wxM.g * 0.06 + wxL.g * 1.3) * (1.0 - wxSite) * uWeather;
   normal = wxBump(normal, wxH, 1.0);
 `
 
@@ -349,6 +365,7 @@ const RECIPES: Record<Weather, Recipe> = {
   panel: { scans: ['sheet'], defines: { WX_PITCH: '1.0' }, body: WX_SHEET },
   roof: { scans: ['sheet'], defines: { WX_PITCH: '1.0' }, body: WX_SHEET },
   concrete: { scans: ['concrete'], body: WX_CONCRETE },
+  tank: { scans: ['concrete'], body: WX_CONCRETE + WX_LIFTS },
   road: { scans: ['asphalt'], body: WX_ROAD },
   sand: { scans: ['dune', 'fill'], body: WX_SAND },
   grating: { scans: [], body: WX_GRATING },
@@ -383,10 +400,29 @@ export function applyWeather(mat: THREE.MeshStandardMaterial, kind: Weather) {
       shader.uniforms[`u${cap(k)}A`] = SCANS[k].a
       shader.uniforms[`u${cap(k)}N`] = SCANS[k].n
     }
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${WX_VERTEX_PARS}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${WX_VERTEX}`)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${pars}\n${WX_COMMON}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${recipe.body}`)
+    Object.assign(shader.uniforms, LAMPLIGHT)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${WX_VERTEX_PARS}\n${LAMP_PARS_VERTEX}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WX_VERTEX}\n${LAMP_VERTEX}`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${pars}\n${WX_COMMON}\n${LAMP_PARS_FRAGMENT}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${recipe.body}\n${LAMP_FRAGMENT}`)
   }
   mat.customProgramCacheKey = () => `weather-${kind}`
+  mat.needsUpdate = true
+}
+
+/** Lamp light alone, for a plain material that carries no surface wear. */
+export function applyLampLight(mat: THREE.MeshStandardMaterial) {
+  mat.userData.lamplit = true
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, LAMPLIGHT)
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${LAMP_PARS_VERTEX}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${LAMP_VERTEX}`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${LAMP_PARS_FRAGMENT}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${LAMP_FRAGMENT}`)
+  }
+  mat.customProgramCacheKey = () => 'lamplit'
   mat.needsUpdate = true
 }
 
@@ -418,7 +454,7 @@ const SPECS = {
   // Water, and the cryogenic liquid in the demethanizer
   clear: { color: '#9fc4d8', roughness: 0.05, metalness: 0, body: true, transparent: true, opacity: 0.7, envMapIntensity: 1.3 },
   // LNG storage and the carrier
-  tankwall: { color: '#d9d5cb', roughness: 0.92, metalness: 0, body: true, envMapIntensity: 0.25, weather: 'concrete' },
+  tankwall: { color: '#d9d5cb', roughness: 0.92, metalness: 0, body: true, envMapIntensity: 0.25, weather: 'tank' },
   nickel: { color: '#cdd3d6', roughness: 0.36, metalness: 0.9, body: true, side: THREE.DoubleSide, envMapIntensity: 0.9 },
   shipwhite: { color: '#f3f4f0', roughness: 0.36, metalness: 0.05, body: true, envMapIntensity: 0.6, weather: 'fresh' },
   hull: { color: '#1f3657', roughness: 0.4, metalness: 0.3, body: true, envMapIntensity: 0.75, weather: 'paint' },
@@ -476,6 +512,8 @@ for (const key of Object.keys(SPECS) as MatKey[]) {
     mat.emissiveIntensity = 0
   }
   if (spec.weather) applyWeather(mat, spec.weather)
+  // Liquids and glass are seen by what they reflect, and a fitting does not light itself.
+  else if (!spec.transparent && !spec.emissive && key !== 'water' && key !== 'glass') applyLampLight(mat)
   MAT[key] = mat
   ENV_BASE[key] = spec.envMapIntensity ?? 1
   if (typeof spec.color !== 'string') {
@@ -502,6 +540,7 @@ export function cloneMaterial(key: MatKey): THREE.MeshStandardMaterial {
   mat.name = key
   mat.userData.body = !!spec.body
   if (spec.weather) applyWeather(mat, spec.weather)
+  else if (MAT[key].userData.lamplit) applyLampLight(mat)
   const modes = MODE_COLORS.get(MAT[key])
   if (modes) MODE_COLORS.set(mat, modes)
   CLONES.push({ mat, key })

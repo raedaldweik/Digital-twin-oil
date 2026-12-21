@@ -10,7 +10,8 @@ import { assetRoots } from './registry'
 
 const DEG = Math.PI / 180
 const FOV = 30
-const OVERVIEW = { az: 30 * DEG, el: 27 * DEG, target: [100, 4, 146] as const }
+// Low enough to put the horizon and the sky in the frame: a site seen against its sky reads as a place, one seen from above as a model.
+const OVERVIEW = { az: 40 * DEG, el: 12 * DEG, target: [100, 14, 170] as const }
 /** Widths the HUD panels take out of the viewport (see hud.css). */
 const RAIL = 304
 const PANEL = 424
@@ -116,9 +117,9 @@ export function CameraRig() {
     // A portrait screen cannot hold the whole width of the site, so it looks steeper and frames the berth, the tanks and the liquefaction train.
     const portrait = freeAspect < 0.85
     const az = portrait ? 18 * DEG : OVERVIEW.az
-    const el = portrait ? 38 * DEG : OVERVIEW.el
+    const el = portrait ? 30 * DEG : OVERVIEW.el
     overviewAz.current = az
-    const dist = Math.min(1600, Math.max(520, (portrait ? 290 : 600) / (2 * tanHalf * freeAspect), (portrait ? 380 : 335) / (2 * tanHalf * (wide ? 1 : freeV))))
+    const dist = Math.min(1600, Math.max(480, (portrait ? 290 : 480) / (2 * tanHalf * freeAspect), (portrait ? 330 : 240) / (2 * tanHalf * (wide ? 1 : freeV))))
     const pos = orbit(OVERVIEW.target, az, el, dist)
     if (!started.current) {
       // Opening shot: start low and wide, then settle into the overview.

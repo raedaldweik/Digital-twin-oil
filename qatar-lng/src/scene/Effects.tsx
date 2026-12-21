@@ -8,6 +8,10 @@ import type { AssetId } from '../sim/types'
 import { isDarkScene, useApp } from '../state/store'
 import { assetRoots, meshesFor } from './registry'
 
+// Development only: `?tm=aces` tries another tone curve.
+const TM = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('tm') : null
+const TONE = TM === 'aces' ? ToneMappingMode.ACES_FILMIC : TM === 'agx' ? ToneMappingMode.AGX : TM === 'neutral' ? ToneMappingMode.NEUTRAL : null
+
 const _box = new THREE.Box3()
 const _sphere = new THREE.Sphere()
 const _eye = new THREE.Vector3()
@@ -167,7 +171,8 @@ export function Effects({ lite = false }: { lite?: boolean }) {
         xRay
       />
       <Bloom mipmapBlur luminanceThreshold={dark ? 0.95 : 1.7} luminanceSmoothing={0.25} intensity={dark ? 0.8 : 0.4} radius={0.72} />
-      <ToneMapping mode={ToneMappingMode.NEUTRAL} />
+      {/* The photographic view gets a film curve: highlights roll off creamy, shadows hold. Diagrams keep a neutral curve, so their colours match the legend. */}
+      <ToneMapping mode={TONE ?? (physical ? ToneMappingMode.ACES_FILMIC : ToneMappingMode.NEUTRAL)} />
       <HueSaturation saturation={physical ? 0.07 : 0} />
       <BrightnessContrast contrast={physical ? 0.06 : 0} />
       <Vignette offset={0.32} darkness={physical ? (dark ? 0.6 : 0.42) : 0.28} />

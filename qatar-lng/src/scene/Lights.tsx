@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { SITE } from '../sim/site'
 import { ambience } from './Atmosphere'
+import { bakeLampLight, LAMPLIGHT, type LampSource } from './lampLight'
+import { assetRoots } from './registry'
 
 /**
  * The plant after dark. Every lamp fitting on the site is a small lit box,
@@ -33,8 +35,8 @@ const VERTEX = /* glsl */ `
     // Drawn a little in front of where it hangs, so that its own fitting does not cut the glow in half.
     mv.xyz *= 1.0 - min(0.4, 0.8 / dist);
     gl_Position = projectionMatrix * mv;
-    float px = 2.0 * uScale / dist;
-    gl_PointSize = clamp(px, 2.8, 40.0);
+    float px = 1.15 * uScale / dist;
+    gl_PointSize = clamp(px, 2.8, 24.0);
     // A lamp held at its smallest size gives up brightness instead of area, but never all of it.
     float far = clamp(px / 2.8, 0.35, 1.0);
     float haze = 1.0 - smoothstep(uFog.x, uFog.y, dist);
@@ -52,6 +54,9 @@ const FRAGMENT = /* glsl */ `
   }
 `
 
+/** How strongly the baked lamp light shows on surfaces at full night. */
+const LAMP_GAIN = 1
+
 const WARM = new THREE.Color('#ffc98f')
 const SODIUM = new THREE.Color('#ffb066')
 const WHITE = new THREE.Color('#e9f1ff')
@@ -62,7 +67,7 @@ function hash(n: number) {
 }
 
 /** One point per fitting in a merged lamp mesh: every fitting is a plain box of 36 corners. */
-function pointsFor(mesh: THREE.Mesh, material: THREE.ShaderMaterial): THREE.Points | null {
+function pointsFor(mesh: THREE.Mesh, material: THREE.ShaderMaterial, sources: (at: THREE.Vector3, tint: THREE.Color) => void): THREE.Points | null {
   const src = mesh.geometry.attributes.position
   const count = Math.floor(src.count / 36)
   if (!count) return null
@@ -90,6 +95,7 @@ function pointsFor(mesh: THREE.Mesh, material: THREE.ShaderMaterial): THREE.Poin
     c.copy(world.z > SITE.shoreZ - 6 ? WHITE : pick < 0.2 ? SODIUM : pick < 0.42 ? WHITE : WARM)
     c.multiplyScalar(0.75 + 0.5 * hash(pick * 91.7))
     tint.set([c.r, c.g, c.b], i * 3)
+    sources(world, c)
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
@@ -122,8 +128,39 @@ export function Lights() {
       if ((o as THREE.Mesh).isMesh && o.name === 'lamp') lamps.push(o as THREE.Mesh)
     })
     const list: THREE.Points[] = []
+    // What each fitting throws on the surfaces around it.
+    const ship = assetRoots.get('LNGC') ?? null
+    ship?.updateWorldMatrix(true, false)
+    const toShip = ship ? ship.matrixWorld.clone().invert() : null
+    const site: LampSource[] = []
+    const aboard: LampSource[] = []
+    const masts = new Map<string, LampSource>()
     for (const mesh of lamps) {
-      const points = pointsFor(mesh, material)
+      let onShip = false
+      let onGround = false
+      for (let o: THREE.Object3D | null = mesh; o; o = o.parent) {
+        if (o === ship) onShip = true
+        if (o.name === 'scenery') onGround = true
+      }
+      const points = pointsFor(mesh, material, (at, tint) => {
+        if (onShip && toShip) {
+          aboard.push({ pos: at.clone().applyMatrix4(toShip), color: tint.clone(), power: 34, reach: 20 })
+          return
+        }
+        // A fitting on a pole lights the ground from its own height; one on a platform lights the deck it stands on.
+        const h = onGround && at.z < SITE.shoreZ - 6 ? THREE.MathUtils.clamp(at.y, 3.5, 30) : 4.5
+        if (h > 20) {
+          // The six floods on a high mast throw one pool between them, so they are added up as one.
+          const key = `${Math.round(at.x / 6)},${Math.round(at.z / 6)}`
+          const mast = masts.get(key)
+          if (mast) {
+            mast.power += 150
+            mast.color.lerp(tint, 0.2)
+          } else masts.set(key, { pos: at.clone(), color: tint.clone(), power: 150, reach: 85 })
+          return
+        }
+        site.push({ pos: at.clone(), color: tint.clone(), power: 1.15 * (h * h + 9), reach: THREE.MathUtils.clamp(h * 2.6, 15, 40) })
+      })
       if (!points || !mesh.parent) continue
       // It hangs from the same parent as the fittings, so it sails with the ship and swings with an arm.
       points.position.copy(mesh.position)
@@ -133,8 +170,16 @@ export function Lights() {
       mesh.parent.add(points)
       list.push(points)
     }
+    site.push(...masts.values())
+    // Light spilling off the berth and back off the water shows the carrier's sides. No fitting stands for it.
+    if (ship) {
+      const spill = new THREE.Color('#dfe9ff')
+      for (let x = -136; x <= 136; x += 16) for (const s of [-1, 1]) aboard.push({ pos: new THREE.Vector3(x, 6, s * 35), color: spill, power: 120, reach: 38, omni: true })
+    }
     made.current = list
+    const unbake = bakeLampLight(site, aboard)
     return () => {
+      unbake()
       list.forEach((p) => {
         p.parent?.remove(p)
         p.geometry.dispose()
@@ -147,6 +192,10 @@ export function Lights() {
   useFrame(({ size, viewport, camera, scene: s }) => {
     const level = ambience.lamps * ambience.physical
     lampGlow.uLevel.value = level
+    // Fittings come up to full well before the sky is dark, and their light on the ground follows.
+    LAMPLIGHT.uLampLevel.value = Math.min(1, level / 3) * LAMP_GAIN
+    const ship = assetRoots.get('LNGC')
+    if (ship) LAMPLIGHT.uShipWorld.value.copy(ship.matrixWorld).invert()
     const cam = camera as THREE.PerspectiveCamera
     lampGlow.uScale.value = (size.height * viewport.dpr) / (2 * Math.tan((cam.fov * Math.PI) / 360))
     const fog = s.fog as THREE.Fog | null
